@@ -22,7 +22,9 @@ pub fn draw(app: App, mut v: ui.View<Msg>) needs { PenWin } {
 /// the host), which is why `Ctrl+Z` is `'z'` + `ctrl`.
 priv fn bind_keys(mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_TOGGLE }, ui.Mods {}, Msg.ToggleMode)
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_TOGGLE_ALT }, ui.Mods {}, Msg.ToggleMode)
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_ERASER }, ui.Mods {}, Msg.Eraser)
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_ERASER_ALT }, ui.Mods {}, Msg.Eraser)
     v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.ToggleMode)
     v.key(ui.KeyIn.Char { ch: 98u32 }, ui.Mods {}, Msg.Pen) // b
     v.key(ui.KeyIn.Char { ch: 101u32 }, ui.Mods {}, Msg.Eraser) // e
@@ -43,7 +45,7 @@ priv fn toolbar(mut v: ui.View<Msg>) {
     v.col("hud", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.all(8.0), style: bar_style }, |mut v| {
         v.row("tools", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
             v.button("pen", "Pen [B]", Msg.Pen)
-            v.button("eraser", "Eraser [E]", Msg.Eraser)
+            v.button("eraser", "Eraser [E / Ctrl+Alt+E]", Msg.Eraser)
             v.button("undo", "Undo [Ctrl+Z]", Msg.Undo)
             v.button("clear", "Clear [C]", Msg.Clear)
             v.button("c-red", "Red [1]", Msg.Color { ink: INK_RED })
@@ -52,7 +54,7 @@ priv fn toolbar(mut v: ui.View<Msg>) {
             v.button("c-cyan", "Cyan [4]", Msg.Color { ink: INK_CYAN })
             v.button("c-blue", "Blue [5]", Msg.Color { ink: INK_BLUE })
             v.button("c-white", "White [6]", Msg.Color { ink: INK_WHITE })
-            v.button("pass-through", "Pass-through [Ctrl+Shift+D]", Msg.ToggleMode)
+            v.button("pass-through", "Pass-through [Ctrl+Alt+D]", Msg.ToggleMode)
         })
     })
 }

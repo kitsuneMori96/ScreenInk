@@ -35,10 +35,15 @@ pub const POINT_MIN_DISTANCE: f32 = 1.2
 pub const ERASER_RADIUS: f32 = 14.0
 
 /// Global hotkey ids (must be unique, 1..=0xBFFF for Win32 `RegisterHotKey`).
+/// Each action has two combos: `Ctrl+Shift+<key>` and the `Ctrl+Alt+<key>` fallback. Browsers
+/// (Edge/Chrome) already own `Ctrl+Shift+D` for "bookmark all tabs", and Windows rejects a
+/// conflicting `RegisterHotKey`; the fallback keeps the action reachable without any setup.
 pub const HOTKEY_TOGGLE: u32 = 1u32
 pub const HOTKEY_ERASER: u32 = 3u32
+pub const HOTKEY_TOGGLE_ALT: u32 = 5u32
+pub const HOTKEY_ERASER_ALT: u32 = 6u32
 
-/// Win32 virtual-key codes for the global hotkeys (`Ctrl+Shift+D`, `Ctrl+Shift+E`).
+/// Win32 virtual-key codes for the global hotkeys (`D` = toggle, `E` = eraser).
 /// `Ctrl+Shift+C` could not be registered on Windows (0x43 is commonly taken), so Clear stays
 /// on the in-window `C` key and the toolbar button.
 pub const VK_D: u64 = 0x44u64

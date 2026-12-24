@@ -24,6 +24,7 @@
 - 笔宽改为“有笔压按压力线性映射 `PEN_WIDTH_MIN..=PEN_WIDTH_MAX`，否则按速度模拟”；`InkDoc.pointer_down/pointer_move/extend_pen` 与 `Msg.Down/Move` 增加可选 `pressure` 参数
 - 主循环在窗口重建后除重注册热键外还会重新挂接压感子类，退出时恢复原窗口过程
 - `package.blood` 增加根包 FFI 配置（编译 `win/pen_win.c` 并链接 `user32`）
+- 全局热键成对注册：切换 `Ctrl+Alt+D` / `Ctrl+Shift+D`，橡皮 `Ctrl+Alt+E` / `Ctrl+Shift+E`；工具栏标签改为 `Ctrl+Alt+D` / `Ctrl+Alt+E`，避免 `Ctrl+Shift+D` 被 Edge/Chrome 占用时功能完全失效
 
 ### Fixed
 
