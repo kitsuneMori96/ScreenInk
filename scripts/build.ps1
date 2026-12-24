@@ -133,6 +133,92 @@ function Invoke-ProjectLint {
     Invoke-Blood -Arguments (@('lint') + $files)
 }
 
+# --- Windows exe icon ---------------------------------------------------------------------------
+# Blood has no manifest field for a Windows icon resource, so after linking we embed
+# `assets/screenink.ico` with the Win32 resource-update API: each image becomes RT_ICON
+# (id 1..N) and the directory becomes RT_GROUP_ICON (id 101, the id `win/icon_win.c` loads).
+if (-not ('ScreenInkExeIcon' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+
+public static class ScreenInkExeIcon {
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern IntPtr BeginUpdateResourceW(string fileName, bool deleteExisting);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool UpdateResourceW(IntPtr hUpdate, IntPtr type, IntPtr name, ushort language, byte[] data, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool EndUpdateResourceW(IntPtr hUpdate, bool discard);
+
+    const int RT_ICON = 3;
+    const int RT_GROUP_ICON = 14;
+    const ushort LANG = 0x0409;
+    const int GROUP_ICON_ID = 101;
+
+    static byte[] Slice(byte[] src, int offset, int count) {
+        byte[] dst = new byte[count];
+        Buffer.BlockCopy(src, offset, dst, 0, count);
+        return dst;
+    }
+
+    public static void Embed(string exePath, string icoPath) {
+        byte[] ico = File.ReadAllBytes(icoPath);
+        if (ico.Length < 6) throw new InvalidDataException("ico too small");
+        int reserved = BitConverter.ToUInt16(ico, 0);
+        int type = BitConverter.ToUInt16(ico, 2);
+        int count = BitConverter.ToUInt16(ico, 4);
+        if (reserved != 0 || type != 1 || count <= 0) throw new InvalidDataException("not an .ico file");
+        if (6 + count * 16 > ico.Length) throw new InvalidDataException("truncated ico directory");
+
+        byte[] group = new byte[6 + count * 14];
+        Buffer.BlockCopy(ico, 0, group, 0, 6);
+        IntPtr h = BeginUpdateResourceW(exePath, false);
+        if (h == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "BeginUpdateResource failed");
+        bool ok = true;
+        try {
+            for (int i = 0; i < count; i++) {
+                int e = 6 + i * 16;
+                byte w = ico[e], hgt = ico[e + 1], colors = ico[e + 2];
+                ushort planes = BitConverter.ToUInt16(ico, e + 4);
+                ushort bits = BitConverter.ToUInt16(ico, e + 6);
+                int bytesInRes = BitConverter.ToInt32(ico, e + 8);
+                int offset = BitConverter.ToInt32(ico, e + 12);
+                if (offset < 0 || bytesInRes < 0 || offset + bytesInRes > ico.Length) throw new InvalidDataException("bad ico entry");
+                byte[] image = Slice(ico, offset, bytesInRes);
+                ushort id = (ushort)(i + 1);
+                if (!UpdateResourceW(h, new IntPtr(RT_ICON), new IntPtr(id), LANG, image, (uint)image.Length)) {
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "UpdateResource RT_ICON failed");
+                }
+                int g = 6 + i * 14;
+                group[g] = w; group[g + 1] = hgt; group[g + 2] = colors; group[g + 3] = 0;
+                BitConverter.GetBytes(planes).CopyTo(group, g + 4);
+                BitConverter.GetBytes(bits).CopyTo(group, g + 6);
+                BitConverter.GetBytes(bytesInRes).CopyTo(group, g + 8);
+                BitConverter.GetBytes(id).CopyTo(group, g + 12);
+            }
+            if (!UpdateResourceW(h, new IntPtr(RT_GROUP_ICON), new IntPtr(GROUP_ICON_ID), LANG, group, (uint)group.Length)) {
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "UpdateResource RT_GROUP_ICON failed");
+            }
+        } catch {
+            ok = false;
+            throw;
+        } finally {
+            if (!EndUpdateResourceW(h, !ok)) {
+                if (ok) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "EndUpdateResource failed");
+            }
+        }
+    }
+}
+'@
+}
+
+function Set-ExeIcon {
+    param([string]$ExePath, [string]$IcoPath)
+    [ScreenInkExeIcon]::Embed($ExePath, $IcoPath)
+    Write-Host "> embedded icon $([System.IO.Path]::GetFileName($IcoPath)) -> $([System.IO.Path]::GetFileName($ExePath))"
+}
+
 if (-not $OutFile) { $OutFile = Join-Path $repoRoot 'screenink.exe' }
 
 $tasks = if ($Task -eq 'all') { @('check', 'test', 'lint', 'build') } else { @($Task) }
@@ -155,6 +241,10 @@ foreach ($t in $tasks) {
             $buildArgs = @('build', 'screenink.main', '-o', $OutFile)
             if ($Dev) { $buildArgs = @('build', 'screenink.main', '--dev', '-o', $OutFile) }
             Invoke-Blood -Arguments $buildArgs
+            $ico = Join-Path $repoRoot 'assets\screenink.ico'
+            if (Test-Path -LiteralPath $ico -PathType Leaf) {
+                Set-ExeIcon -ExePath $OutFile -IcoPath $ico
+            }
         }
         'run' {
             $runArgs = @('run', 'screenink.main')

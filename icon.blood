@@ -1,0 +1,15 @@
+namespace screenink
+
+// Platform adapter: attaches the application icon embedded in `screenink.exe` (`win/screenink.rc`)
+// to the overlay window via the `win/icon_win.c` shim.
+
+extern service IconWin {
+    fn attach(host: u64) = "screenink_icon_attach"
+}
+
+/// Attaches the embedded icon to the overlay window behind `host` (the opaque token from
+/// `Runner.window_handle`). Call again after the overlay window is recreated.
+pub fn attach_icon(host: u64) needs { IconWin } {
+    // Failure is non-fatal: the window simply keeps the default icon.
+    IconWin.attach(host)
+}

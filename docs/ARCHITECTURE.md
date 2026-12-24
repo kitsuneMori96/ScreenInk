@@ -29,7 +29,7 @@
 ```
 
 - **领域层**：`config.blood`（常量）、`palette.blood`（颜色 id ↔ `ui.Color`）、`ink.blood`（`InkDoc` 与全部墨迹规则）。`ink.blood` 不引用 `Msg`、`ui.WindowHost`、`ui.InputEvent` 或画布。
-- **适配层**：`render.blood` 按 `InkPage` 把 `InkDoc` 画到 `ui.canvas.Ctx`；`input.blood` 把 `ui.InputEvent` 变成 `Msg`（并经 `pen.blood` 按时间戳附加笔压）；`overlay.blood` 描述 `OverlayHud` 窗口并注册全局热键；`view.blood` 投影 `App`（每页一个全屏 canvas + 固定输入层）并绑定窗口内快捷键/工具栏。`pen.blood` + `win/pen_win.c` 是 Win32 压感垫片：子类化覆盖层窗口、把笔 `WM_POINTER` 转成 `ui` 认识的鼠标消息并记录带时间戳的压力样本。适配层不写领域规则。
+- **适配层**：`render.blood` 按 `InkPage` 把 `InkDoc` 画到 `ui.canvas.Ctx`；`input.blood` 把 `ui.InputEvent` 变成 `Msg`（并经 `pen.blood` 按时间戳附加笔压）；`overlay.blood` 描述 `OverlayHud` 窗口并注册全局热键；`view.blood` 投影 `App`（每页一个全屏 canvas + 固定输入层）并绑定窗口内快捷键/工具栏。`pen.blood` + `win/pen_win.c` 是 Win32 压感垫片：子类化覆盖层窗口、把笔 `WM_POINTER` 转成 `ui` 认识的鼠标消息并记录带时间戳的压力样本；`icon.blood` + `win/icon_win.c` 把 exe 内嵌图标资源挂到覆盖层窗口。适配层不写领域规则。
 - **状态层**：`app.blood` 定义 `Win`、`Msg`、`App`，以及唯一的状态迁移函数 `App.handle`。它是纯函数（除写入传入的 `App` 外无副作用），因此快捷键/工具栏/指针事件的语义都能在 `app_tests.blood` 里固定下来。
 - **组合根**：`main.blood` 是唯一接触 `ui.app.Runner` 的地方，负责主线程序列、窗口重建、热键重注册和绘制/消息分发。
 
@@ -76,7 +76,7 @@
 
 1. 每轮先看是否满足重建条件：`opened && app.applied != app.interactive`。满足则清空窗口声明并 `reconcile_windows()`，把 `applied` 更新为目标模式、`hot_handle` 清零，进入下一轮重建。
 2. 否则声明 `OverlayHud` 窗口（标题 `WINDOW_TITLE`，尺寸 `SCREEN_W × SCREEN_H`，`origin = (0, 0)`，`ignores_mouse = !interactive`）并 `reconcile_windows()`。
-3. 取窗口宿主令牌；若非 0 且与 `app.hot_handle` 不同（首轮或重建后），调用 `register_hotkeys(h)` 与 `attach_pen(h)` 并记录。`attach_pen` 把压感垫片子类化到新窗口；进程退出时 `defer detach_pen()` 恢复原窗口过程。
+3. 取窗口宿主令牌；若非 0 且与 `app.hot_handle` 不同（首轮或重建后），调用 `register_hotkeys(h)`、`attach_pen(h)` 与 `attach_icon(h)` 并记录。`attach_pen` 把压感垫片子类化到新窗口；`attach_icon` 从本模块 exe 的资源 ID 101 加载图标并 `WM_SETICON` 到该窗口；进程退出时 `defer detach_pen()` 恢复原窗口过程。
 4. 首轮确认窗口打开成功（失败返回 2），记录 `app.applied`。
 5. `begin_pre_shell` 后循环消费 pump：`.Draw` 调用 `view.draw`，`.On` 调用 `App.handle`，`.Done` 推进路由/退出检查。
 
@@ -113,6 +113,7 @@
 - **WM_POINTER 合成输入实测**：`CreateSyntheticPointerDevice(PT_PEN, ...)` + `InjectSyntheticPointerInput` 注入的笔事件会到达覆盖层：`WM_POINTERUPDATE`（悬停）→ `WM_POINTERDOWN` → `WM_POINTERUPDATE`（移动）→ `WM_POINTERUP`。`GetPointerPenInfo` 正确返回 `penMask` 与 `pressure`（`0..=1024` 相对值）；`WM_POINTERUP` 的 `penMask` 不含压力位但 `pressure` 字段残留上一帧值，必须用 `penMask & PEN_MASK_PRESSURE` 判断。注入坐标经过调用进程的 DPI 虚拟化（DPI-unaware 进程设定 (100,100) 实际落在 (80,80) 物理像素），而 `ui` 的 `InputEvent.x/y` 是逻辑坐标，分发给窗口的鼠标坐标由 Win32 统一换算，因此垫片使用客户区坐标即可与 `ui` 对齐。
 - **端到端探针**：同一进程中合成笔注入三条不同压力的水平线，截图测得线宽约 4px（低压力）/ 4→12px（压力渐变）/ 12px（高压力），触摸场景无墨迹；鼠标对照线宽约 8px，说明速度回退未被笔压样本污染。`many` 场景注入 20 条正弦波（每条约 116 段，跨约 10 页）后所有波形保持完整、无额外斜线，验证分页渲染与输入层稳定。真实按键注入 `Alt+Z` 可在穿透（`ex = 0x082800A8`）与书写（`ex = 0x08200088`）间往返切换，`Ctrl+Alt+D` 备用同样生效；应用运行时三者均被占用（`RegisterHotKey` 返回 error 1409）。
 - **合成笔期间的系统鼠标消息**：笔接触期间系统会在物理光标位置补发一次无按键的 `WM_MOUSEMOVE(wp = 0)`（与垫片自己用 `MK_LBUTTON` 合成的移动不同）；`ui` 会把它解成普通 `EV_MOVE`，因此必须在垫片层过滤。`View.on_input` 只挂在 `v.last_closed` 节点上，这也是 `view.draw` 用固定 `ink-input` 节点承接输入的原因。
+- **应用图标嵌入**：Blood 0.0.22 的 `package.blood` 没有图标字段，`ld_flags`/`libs` 也不接受包内文件路径。`scripts/build.ps1` 在 `blood build` 之后用 Win32 资源更新 API（`BeginUpdateResourceW` / `UpdateResourceW` / `EndUpdateResourceW`）把 `assets/screenink.ico` 写入 `screenink.exe`：每个尺寸是 `RT_ICON`（id 1..N），目录是 `RT_GROUP_ICON`（id 101）。验证：`ExtractIconEx` 能取出图标组；运行后覆盖层窗口 `WM_GETICON` 的 `ICON_BIG`/`ICON_SMALL` 均非 0。图标本身用本地 Qwen-Image-2.1-turbo（ComfyUI GGUF）生成，再裁掉白边、套超椭圆圆角 alpha 并缩放成 256/128/64/48/40/32/24/20/16 多尺寸 `.ico`。图标资源只在 exe 上；`OverlayHud` 是 `WS_EX_TOOLWINDOW`，不进任务栏和 Alt+Tab，主要显示在资源管理器 / 固定到任务栏时。
 
 ## 扩展点
 
@@ -143,5 +144,6 @@
 - **2026-12-24 全局笔迹预算（已被分页取代）**：`choose_stride` 对整份文档取统一最小步长，取代“只画最后 230 笔”的截断策略；问题是一旦墨迹总量变大，所有旧笔迹都会一起被抽稀成折线。
 - **2026-12-25 分页渲染取代全文档抽样**：`plan_pages` 按笔画顺序分页，每页一个全屏 `ui.canvas`（≤250 段、步长 1，普通笔画不跨页），只有单笔超预算时才在该笔独占页内抽样；`view.draw` 在所有页面之后固定放 `ink-input` 作为 `on_input` 目标，避免页数变化让 `InputGrip` 失效而丢 `Up`。
 - **2026-12-25 切换热键改为 `Alt+Z`**：Edge/Chrome 在 Windows 上默认占用 `Ctrl+Shift+D`（收藏所有标签页），`RegisterHotKey` 冲突只返回失败；切换主组合改为 `Alt+Z`（`Mods { opt: true }`），保留 `Ctrl+Alt+D` 作备用，橡皮保留 `Ctrl+Shift+E` + `Ctrl+Alt+E`。不改热键系统本身，可诊断/可配置仍留在路线图。
+- **2026-12-25 应用图标走构建后资源写入，不引入 `.rc` 到 Blood 构建**：`ui` 不暴露设置窗口图标的接口，Blood 也没有资源编译/图标字段；在 `scripts/build.ps1` 的 build 步骤之后用 `UpdateResourceW` 写入图标资源，运行期由 `win/icon_win.c` 加载并 `WM_SETICON`。代价是直接裸跑 `blood build` 不会带图标（仓库约定本就用脚本构建）。
 - **2026-12-25 垫片过滤接触期无按键鼠标移动**：`ui.InputKind.Move` 不携带按键状态，系统在笔接触期间补发的光标处 `WM_MOUSEMOVE(wp = 0)` 会被当成悬停移动接到当前笔迹；在 `win/pen_win.c` 的窗口子类中，笔接触期间丢弃无 `MK_LBUTTON` 的 `WM_MOUSEMOVE`，不改 `ui` 依赖。
 - **2026-12-25 压感走根包 FFI 垫片而不 fork `ui`**：`package.blood` 的 `ffi.windows` 直接编译 `win/pen_win.c` 并链接 `user32`；垫片子类化覆盖层窗口，把 `WM_POINTER` 笔输入同步合成为 `ui` 已有的鼠标消息，并用环形缓冲 + `time_ns`（容差 2ms、样本消费一次）把压力配对回 `InputEvent`。这样不改 `.blood/pkgs/`、不依赖 `ui` 升级，鼠标速度回退与领域模型保持原样。代价是依赖 `ui` 私有 C 符号 `ui_win_hwnd_for_host` 与 `blood_ui_now_ns`（已由 `package.blood` 固定工具链版本约束，升级 `ui` 时需回归验证）。触摸消息被吞掉，避免 Windows 把手指/手掌提升为鼠标导致误画。

@@ -1,5 +1,7 @@
 # ScreenInk
 
+<img src="assets/screenink-256.png" width="112" alt="ScreenInk 图标">
+
 用 [Blood](https://github.com/anomalyco/blood) 开发的 Windows 屏幕批注工具：按全局热键呼出全屏透明覆盖层，直接在网课 / PPT / 任意窗口上书写标注，切回穿透后鼠标照常操作底层应用。
 
 > 当前状态：早期原型（pre-alpha），仅在 Windows 10/11 x64 + Blood 0.0.22 上验证过。透明覆盖层、全局热键、画笔/橡皮/撤销/清空、数位板压感已跑通（压感链路用合成 `WM_POINTER` 注入验证，真实数位板手感与坐标仍待实机确认），详见 [路线图](docs/ROADMAP.md)。
@@ -60,9 +62,12 @@ input.blood         输入适配：ui.InputEvent → Msg（按事件时间戳匹
 view.blood          视图：画布、快捷键绑定、工具栏
 overlay.blood       平台适配：OverlayHud 规格与全局热键注册
 pen.blood           平台适配：Win32 压感 FFI 封装与压力归一化
+icon.blood          平台适配：给覆盖层窗口挂上嵌入的应用图标
 win/pen_win.c       平台垫片：子类化覆盖层窗口，截获 WM_POINTER 笔压并合成鼠标事件、吞掉触摸
+win/icon_win.c      平台垫片：加载 exe 内嵌图标资源（ID 101）并 WM_SETICON 到覆盖层窗口
+assets/             应用图标（screenink.ico 多尺寸 + PNG 源图）
 *_tests.blood       纯逻辑单元测试（ink / palette / app / pen），不依赖窗口宿主
-scripts/build.ps1   可复现的 check / test / lint / build 脚本
+scripts/build.ps1   可复现的 check / test / lint / build 脚本；build 后把 assets/screenink.ico 嵌入 exe
 docs/               架构说明与路线图
 ```
 
