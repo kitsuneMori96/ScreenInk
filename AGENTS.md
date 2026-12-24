@@ -1,3 +1,45 @@
-This is a Blood package (`package.blood` + `.blood` files).
-Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures, and `blood guide list` for all topics.
-Run `blood check` and `blood test` after edits (both auto-sync disk).
+# ScreenInk 仓库说明（给 AI 编程代理）
+
+这是 Blood 包（`package.blood` + 仓库根目录的 `.blood` 文件）。项目是 Windows 屏幕批注原型：Blood 0.0.22，工具链版本已在 `package.blood` 固定。
+
+Start here: `README.md`（功能/操作/限制）、`CONTRIBUTING.md`（约定/清单）、`docs/ARCHITECTURE.md`（分层/状态/扩展点）、`docs/ROADMAP.md`（优先级）。
+
+## 命令
+
+- 内循环：`pwsh -NoProfile -File scripts/build.ps1 -Task test`
+- 收尾（提交前必须全绿）：`pwsh -NoProfile -File scripts/build.ps1`（check + test + lint + build）
+- 单步：`-Task check | test | lint | build | run`；`-Dev` 为 `-O0` 且保留 `dbg`
+- 不要直接裸跑 `blood build`/`blood test` 除非已导入 MSVC 环境；脚本会自动发现 Blood、Clang 并导入 `vcvars64.bat`
+
+## 模块地图（都在 `namespace screenink`）
+
+- `main.blood`：组合根 + `ui.app.Runner` 主循环；模式切换时关闭/重建 overlay、重注册热键
+- `app.blood`：`Msg`、`App`、`App.handle`（唯一的状态迁移入口，纯函数，可单测）
+- `ink.blood`：`InkDoc`/`Stroke`/`Ink` 领域模型和纯操作（落笔、延伸、擦除、撤销、清空、采样步长）
+- `render.blood`：`InkDoc` → `ui.canvas.Ctx`
+- `input.blood`：`ui.InputEvent` → `Msg`
+- `view.blood`：画布、快捷键、工具栏
+- `overlay.blood`：`OverlayHud` 窗口规格、全局热键注册（`needs { ui.WindowHost }`）
+- `config.blood`：所有可调常量；`palette.blood`：`INK_*` 与 `ink_color`
+- `ink_tests.blood` / `palette_tests.blood` / `app_tests.blood`：纯逻辑单测
+
+## 改动规则
+
+- 新行为先加到正确的层：领域规则进 `ink.blood`，新 `Msg` + `App.handle` 分支进 `app.blood`，平台细节进 `overlay.blood`/`input.blood`/`main.blood`。不要让 `ink.blood` 依赖 UI/窗口宿主。
+- 新 `Msg`、领域操作必须补 `*_tests.blood` 测试；修 bug 先写复现测试。测试不打开窗口。
+- 常量进 `config.blood`，颜色进 `palette.blood`，不散落魔法数字。
+- 跨文件需要才标 `pub`，其余 `priv`；私有方法只在本文件用。
+- 失败要显式处理（`?`、`try/catch`、`??`）；只有已记录为可忽略的（如热键注册返回 0）才允许 `let _ =`，并写注释。
+- 用户可见变化更新 `README.md`；设计变化更新 `docs/ARCHITECTURE.md`；完成事项记入 `CHANGELOG.md` 的 `Unreleased` 并更新 `docs/ROADMAP.md`。
+- 临时文件、日志、截图只写系统临时目录（`C:\Users\Administrator\AppData\Local\Temp\opencode`），不进仓库。
+- 提交：检查全绿后按中文 Conventional Commits 提交并推送到 `origin main`；`main` 不 force push，开 PR/改历史先问。不提交 `.blood/`、`*.exe`、`*.pdb`。
+
+## Blood 0.0.22 注意点
+
+- `let mut` 已移除，直接写 `let`（局部变量默认可变）。
+- `Vec.pop` / `Vec.remove` 会 `fails { std.NotFound }`；清空 `mut Vec` 用 `for x in move std.mem.take(mut xs)`；`slice(0, n-1)` 返回新 `Vec`。
+- 浮点字段不能 `@derive(Eq)`；`@derive(Copy)` 结构体超过 64 字节会被 lint 提示。
+- 依赖 `ui` 的 C 壳在 Windows 上需要 MSVC 的 `INCLUDE`/`LIB` 环境，`blood test` 链接同样需要。
+- `blood lint` 不加参数会附带大量依赖包的提示；只 lint 本仓库文件：`blood lint *.blood`（脚本已如此处理）。
+- `blood build` 默认 release 会去掉 `dbg`，调试用 `--dev` 或 `blood run`。
+- Blood 文档示例有时落后于编译器（例如 `ui.app.run` 的 `on` 签名），以 `blood check` 提示和 `.blood/pkgs/` 里的实际源码为准。

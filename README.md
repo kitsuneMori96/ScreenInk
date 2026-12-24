@@ -1,43 +1,80 @@
 # ScreenInk
 
-用 [Blood](https://github.com/anomalyco/blood) 写的屏幕批注原型：在 Windows 上用全局热键呼出全屏透明覆盖层，直接在网课 / PPT / 任意窗口上书写标注，切回穿透后鼠标操作不受影响。
+用 [Blood](https://github.com/anomalyco/blood) 开发的 Windows 屏幕批注工具：按全局热键呼出全屏透明覆盖层，直接在网课 / PPT / 任意窗口上书写标注，切回穿透后鼠标照常操作底层应用。
 
-> 状态：pre-alpha 原型。仅验证过 Windows 10/11 x64 + Blood 0.0.22。
+> 当前状态：早期原型（pre-alpha），仅在 Windows 10/11 x64 + Blood 0.0.22 上验证过。透明覆盖层、全局热键、画笔/橡皮/撤销/清空已跑通；**数位板压感尚未接入**，详见 [路线图](docs/ROADMAP.md)。
 
 ## 功能
 
-- 全屏透明置顶覆盖层（`OverlayHud`），默认穿透，不挡底层窗口
-- 全局热键 `Ctrl+Shift+D` 在「书写 / 穿透」间切换，墨迹保留
+- 全屏透明置顶覆盖层（`OverlayHud`），启动即穿透，不挡底层窗口
+- 全局热键 `Ctrl+Shift+D` 在「书写 / 穿透」模式间切换，切换后墨迹保留
 - 画笔、橡皮擦、撤销、清空、6 种颜色，顶部工具栏可点
-- 笔迹粗细按划线速度模拟（快细慢粗）
+- 笔迹粗细按运笔速度模拟（快细慢粗）；真实笔压待接入
+
+## 操作
 
 | 按键 | 作用 |
 |---|---|
-| `Ctrl+Shift+D` | 书写 ↔ 穿透 |
+| `Ctrl+Shift+D` | 书写 ↔ 穿透（全局热键） |
+| `Ctrl+Shift+E` | 切到橡皮擦（全局热键；被占用时自动失效，不弹窗） |
 | `B` / `E` | 画笔 / 橡皮擦 |
 | `C` | 清空 |
 | `Ctrl+Z` | 撤销上一笔 |
 | `1`–`6` | 红 / 黄 / 绿 / 青 / 蓝 / 白 |
-| `Esc` | 回穿透模式 |
+| `Esc` | 回穿透模式（仅书写模式有效） |
 
-## 构建与运行
+说明：`Ctrl+Shift+C` 在 Windows 上被其他程序占用，注册会失败，所以清空只保留 `C` 键和工具栏按钮。全局热键注册失败不影响工具栏和窗口内快捷键。
 
-需要 Blood 0.0.22、LLVM/Clang，以及 MSVC 生成工具（链接阶段需要 `vcvars64.bat` 的环境变量）。
+## 快速开始
+
+运行已构建好的 `screenink.exe` 即可，启动后默认是穿透模式，按 `Ctrl+Shift+D` 开始书写。
+
+环境要求：Windows 10/11 x64、[Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22)、LLVM/Clang 16+、Visual Studio Build Tools（C++ 工作负载，链接 `ui` 包的 C 壳需要）。
 
 ```powershell
-$env:PATH = "C:\Users\Administrator\AppData\Local\Programs\Blood\bin;D:\soft\SDK\llvm_admin\LLVM\bin;$env:PATH"
-$env:BLOOD_CC = 'D:\soft\SDK\llvm_admin\LLVM\bin\clang.exe'
-# 先从 vcvars64.bat 导入 INCLUDE / LIB / LIBPATH / PATH / WindowsSdkDir / WindowsSDKVersion / VCToolsInstallDir / UCRTVersion
+# 一条命令跑完 check / test / lint / build
+pwsh -NoProfile -File scripts/build.ps1
 
-blood check
-blood test
-blood build screenink.main -o screenink.exe
+# 只跑某一步：check | test | lint | build | run
+pwsh -NoProfile -File scripts/build.ps1 -Task test
+pwsh -NoProfile -File scripts/build.ps1 -Task build -Dev
 ```
+
+`scripts/build.ps1` 会自动定位 Blood、Clang 并导入 `vcvars64.bat` 的环境变量；可用 `-Blood <path>`、`BLOOD_EXE`、`BLOOD_HOME`、`BLOOD_CC` 覆盖路径。构建产物在仓库根目录 `screenink.exe`（已被 `.gitignore` 忽略）。
+
+手动调用 Blood 时，请先确保 `blood` 和 `clang` 在 `PATH` 中、设置 `BLOOD_CC`，并在已导入 MSVC 环境的终端里运行，否则链接阶段会报 `concurrenycsal.h resolves outside package root` 一类的错误。
+
+## 项目结构
+
+```
+main.blood          入口与组合根：ui.app.Runner 主循环、窗口重建、热键重注册
+app.blood           App 状态、Msg 定义、App.handle 纯状态迁移
+config.blood        所有可调常量（窗口尺寸、笔宽参数、帧预算、热键 id/虚拟键码）
+palette.blood       调色板：INK_* 常量与 ink_color 映射
+ink.blood           墨迹领域模型与纯操作：InkDoc / Stroke / Ink，落笔、延伸、擦除、撤销、采样步长
+render.blood        渲染适配：InkDoc → ui.canvas.Ctx
+input.blood         输入适配：ui.InputEvent → Msg
+view.blood          视图：画布、快捷键绑定、工具栏
+overlay.blood       平台适配：OverlayHud 规格与全局热键注册
+*_tests.blood       纯逻辑单元测试（ink / palette / app），不依赖窗口宿主
+scripts/build.ps1   可复现的 check / test / lint / build 脚本
+docs/               架构说明与路线图
+```
+
+模块边界、状态流转和扩展方式见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；开发约定与提交规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 已知限制
 
-- **没有真实笔压**：Blood `ui` 包的 `InputEvent` 不暴露压力 / 指针设备类型，当前用速度模拟；数位板压感需要 FFI 走 Win32 `WM_POINTER`，或修改 `ui` 包源码
-- 切换书写 / 穿透会重建覆盖层窗口（`ignores_mouse` 是开窗属性）
-- 画布每帧上限 256 条线段，长笔迹会按步长抽样
-- 书写模式下底层画面会轻微泛白
-- `Ctrl+Shift+C` 全局热键注册失败（被占用），清空请用按钮或 `C`
+- **没有真实笔压**：Blood `ui` 包的 `InputEvent` 不暴露笔压和指针设备类型，当前用运笔速度模拟；接入数位板需要 FFI 走 Win32 `WM_POINTER` 或扩展 `ui` 包源码
+- 书写模式与穿透模式切换会关闭并重建覆盖层窗口（`ignores_mouse` 是开窗属性）
+- 书写模式下底层画面会轻微泛白（原因未定位，穿透模式无此现象）
+- 覆盖层尺寸写死为 1536×864，未适配其他分辨率与多显示器
+- 画布每帧上限 256 条线段：长笔迹会按步长抽样，超长时折线感会变明显
+- 橡皮只按已记录的顶点判断距离，可能漏擦线段中段
+
+## 文档
+
+- [贡献指南](CONTRIBUTING.md)
+- [架构说明](docs/ARCHITECTURE.md)
+- [路线图](docs/ROADMAP.md)
+- [变更记录](CHANGELOG.md)
