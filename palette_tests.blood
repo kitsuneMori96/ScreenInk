@@ -1,0 +1,46 @@
+namespace screenink
+
+// Palette contract tests. UI code and tests pick colors through the INK_* constants, so these
+// guard against ids drifting away from the match arms in `ink_color`.
+
+test "palette constants are contiguous and every color is opaque" {
+    assert INK_COUNT == 6u8
+    assert INK_RED == 0u8
+    assert INK_YELLOW == 1u8
+    assert INK_GREEN == 2u8
+    assert INK_CYAN == 3u8
+    assert INK_BLUE == 4u8
+    assert INK_WHITE == 5u8
+
+    let i: u8 = 0u8
+    while i < INK_COUNT {
+        let c = ink_color(i)
+        assert c.a == 1.0
+        i += 1u8
+    }
+}
+
+test "named colors map to the expected hues" {
+    let white = ink_color(INK_WHITE)
+    assert white.r == 1.0
+    assert white.g == 1.0
+    assert white.b == 1.0
+
+    let red = ink_color(INK_RED)
+    assert red.r == 1.0
+    assert red.g < 0.5
+    assert red.b < 0.5
+
+    let blue = ink_color(INK_BLUE)
+    assert blue.b == 1.0
+    assert blue.r < 0.5
+}
+
+test "unknown palette ids fall back to red" {
+    let red = ink_color(INK_RED)
+    let fallback = ink_color(200u8)
+    assert fallback.r == red.r
+    assert fallback.g == red.g
+    assert fallback.b == red.b
+    assert fallback.a == red.a
+}

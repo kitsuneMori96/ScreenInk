@@ -1,0 +1,28 @@
+namespace screenink
+
+// Ink palette. Stroke stores a compact color id (`u8`), UI buttons and tests refer to the named
+// constants below, and `ink_color` is the only place that maps an id to a concrete `ui.Color`.
+// Keep the constants in sync with the match arms in `ink_color`.
+
+pub const INK_RED: u8 = 0u8
+pub const INK_YELLOW: u8 = 1u8
+pub const INK_GREEN: u8 = 2u8
+pub const INK_CYAN: u8 = 3u8
+pub const INK_BLUE: u8 = 4u8
+pub const INK_WHITE: u8 = 5u8
+
+/// Number of selectable colors (ids `0..INK_COUNT`).
+pub const INK_COUNT: u8 = 6u8
+
+/// Resolves a palette id to its opaque color; unknown ids fall back to red.
+pub fn ink_color(ink: u8) -> ui.Color {
+    match ink {
+        0u8 => ui.Color.srgb(255u8, 59u8, 48u8, 1.0)
+        1u8 => ui.Color.srgb(255u8, 204u8, 0u8, 1.0)
+        2u8 => ui.Color.srgb(52u8, 199u8, 89u8, 1.0)
+        3u8 => ui.Color.srgb(0u8, 199u8, 190u8, 1.0)
+        4u8 => ui.Color.srgb(50u8, 173u8, 255u8, 1.0)
+        5u8 => ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+        _ => ui.Color.srgb(255u8, 59u8, 48u8, 1.0)
+    }
+}

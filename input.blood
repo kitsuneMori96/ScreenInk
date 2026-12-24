@@ -1,0 +1,19 @@
+namespace screenink
+
+// Input adapter: translates raw UI input events into application messages. Keep this file free
+// of drawing logic; it only decides which gesture becomes which `Msg`.
+
+/// Canvas pointer handling: left-button drag draws (or erases, depending on the active tool).
+/// Other buttons and key/text input are passed through untouched.
+pub fn canvas_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    let x = e.x
+    let y = e.y
+    let t = e.time_ns
+    match move e.kind {
+        .Down { button: .Left, .. } => .Send(Msg.Down { x, y, t }),
+        .Move => .Send(Msg.Move { x, y, t }),
+        .Up { .. } => .Send(Msg.Up),
+        .Cancel => .Send(Msg.Up),
+        _ => .Pass
+    }
+}

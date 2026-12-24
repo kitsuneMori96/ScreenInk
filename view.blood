@@ -1,0 +1,57 @@
+namespace screenink
+
+// View layer: pure projection of `App` into the retained UI tree. No state is mutated here.
+
+/// Top-level view: full-screen ink canvas, in-window shortcuts, and the toolbar while drawing.
+pub fn draw(app: App, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { w: .Fixed(SCREEN_W), h: .Fixed(SCREEN_H) }, |mut v| {
+        v.canvas("ink", ui.Size { w: SCREEN_W, h: SCREEN_H }, |mut c, _| {
+            paint_doc(app.doc, mut c)
+        })
+        v.on_input(|move e| canvas_reply(move e))
+        bind_keys(mut v)
+        if app.interactive {
+            toolbar(mut v)
+        }
+    })
+}
+
+/// Window-scoped shortcuts. Global hotkeys arrive as `KeyIn.Hotkey { id }` with the ids defined
+/// in `config.blood`; character keys use lowercase code points (Shift/Ctrl already applied by
+/// the host), which is why `Ctrl+Z` is `'z'` + `ctrl`.
+priv fn bind_keys(mut v: ui.View<Msg>) {
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_TOGGLE }, ui.Mods {}, Msg.ToggleMode)
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_ERASER }, ui.Mods {}, Msg.Eraser)
+    v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.ToggleMode)
+    v.key(ui.KeyIn.Char { ch: 98u32 }, ui.Mods {}, Msg.Pen) // b
+    v.key(ui.KeyIn.Char { ch: 101u32 }, ui.Mods {}, Msg.Eraser) // e
+    v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods {}, Msg.Clear) // c
+    v.key(ui.KeyIn.Char { ch: 122u32 }, ui.Mods { ctrl: true }, Msg.Undo) // Ctrl+Z
+    v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods {}, Msg.Color { ink: INK_RED }) // 1
+    v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods {}, Msg.Color { ink: INK_YELLOW }) // 2
+    v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods {}, Msg.Color { ink: INK_GREEN }) // 3
+    v.key(ui.KeyIn.Char { ch: 52u32 }, ui.Mods {}, Msg.Color { ink: INK_CYAN }) // 4
+    v.key(ui.KeyIn.Char { ch: 53u32 }, ui.Mods {}, Msg.Color { ink: INK_BLUE }) // 5
+    v.key(ui.KeyIn.Char { ch: 54u32 }, ui.Mods {}, Msg.Color { ink: INK_WHITE }) // 6
+}
+
+/// Floating toolbar shown only while the overlay is interactive. Labels document their
+/// shortcuts so the buttons and `bind_keys` stay discoverable together.
+priv fn toolbar(mut v: ui.View<Msg>) {
+    let bar_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(24u8, 24u8, 30u8, 0.94)), radius: 10.0 })
+    v.col("hud", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.all(8.0), style: bar_style }, |mut v| {
+        v.row("tools", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+            v.button("pen", "Pen [B]", Msg.Pen)
+            v.button("eraser", "Eraser [E]", Msg.Eraser)
+            v.button("undo", "Undo [Ctrl+Z]", Msg.Undo)
+            v.button("clear", "Clear [C]", Msg.Clear)
+            v.button("c-red", "Red [1]", Msg.Color { ink: INK_RED })
+            v.button("c-yellow", "Yellow [2]", Msg.Color { ink: INK_YELLOW })
+            v.button("c-green", "Green [3]", Msg.Color { ink: INK_GREEN })
+            v.button("c-cyan", "Cyan [4]", Msg.Color { ink: INK_CYAN })
+            v.button("c-blue", "Blue [5]", Msg.Color { ink: INK_BLUE })
+            v.button("c-white", "White [6]", Msg.Color { ink: INK_WHITE })
+            v.button("pass-through", "Pass-through [Ctrl+Shift+D]", Msg.ToggleMode)
+        })
+    })
+}

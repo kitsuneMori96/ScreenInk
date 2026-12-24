@@ -1,0 +1,40 @@
+namespace screenink
+
+// Single source of truth for tunables. Rendering, input, domain logic and platform adapters all
+// read from here so behaviour changes stay visible in one diff.
+
+/// Window title shown for the overlay.
+pub const WINDOW_TITLE: str = "ScreenInk"
+
+/// Logical size the overlay covers. The primary screen is 1536x864 today; sizing from the real
+/// display (and multi-monitor) is tracked in docs/ROADMAP.md.
+pub const SCREEN_W: f32 = 1536.0
+pub const SCREEN_H: f32 = 864.0
+
+/// Line segments emitted per frame. `ui.canvas.CTX_STROKES` is 256, so the painter keeps a
+/// small safety margin and decimates strokes (`InkDoc.choose_stride`) when a drawing exceeds it.
+pub const FRAME_SEGMENT_BUDGET: u64 = 250u64
+
+/// Pen dynamics in logical pixels and logical pixels per millisecond. Real stylus pressure is
+/// not exposed by the UI package yet, so width follows pointer speed: faster = thinner.
+pub const PEN_WIDTH_START: f32 = 5.0
+pub const PEN_WIDTH_BASE: f32 = 7.5
+pub const PEN_WIDTH_MIN: f32 = 1.8
+pub const PEN_WIDTH_MAX: f32 = 10.0
+pub const PEN_SPEED_FALLOFF: f32 = 1.1
+
+/// Pointer movement below this distance (logical px) is ignored to avoid dense duplicate points.
+pub const POINT_MIN_DISTANCE: f32 = 1.2
+
+/// Distance from an eraser pointer position within which a stroke is removed.
+pub const ERASER_RADIUS: f32 = 14.0
+
+/// Global hotkey ids (must be unique, 1..=0xBFFF for Win32 `RegisterHotKey`).
+pub const HOTKEY_TOGGLE: u32 = 1u32
+pub const HOTKEY_ERASER: u32 = 3u32
+
+/// Win32 virtual-key codes for the global hotkeys (`Ctrl+Shift+D`, `Ctrl+Shift+E`).
+/// `Ctrl+Shift+C` could not be registered on Windows (0x43 is commonly taken), so Clear stays
+/// on the in-window `C` key and the toolbar button.
+pub const VK_D: u64 = 0x44u64
+pub const VK_E: u64 = 0x45u64

@@ -1,0 +1,57 @@
+namespace screenink
+
+/// Window key for the single overlay window.
+@derive(Copy, Eq, Show)
+pub struct Win {}
+
+/// Every user-visible action. Pointer messages carry logical canvas coordinates and the host
+/// timestamp in nanoseconds; everything else is a direct command from a key or toolbar button.
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    ToggleMode
+    Clear
+    Undo
+    Pen
+    Eraser
+    Color { ink: u8 }
+    Down { x: f32, y: f32, t: u64 }
+    Move { x: f32, y: f32, t: u64 }
+    Up
+}
+
+/// Application state: the ink document plus overlay bookkeeping used by the main loop.
+pub struct App {
+    pub doc: InkDoc
+    /// Desired mode: true = drawing (overlay captures input), false = pass-through.
+    pub interactive: bool = false,
+    /// Raw handle the global hotkeys were registered on; 0 = not registered yet.
+    pub hot_handle: u64 = 0u64,
+    /// `interactive` value the currently open overlay window was created with.
+    pub applied: bool = false,
+}
+
+/// Fresh app: pass-through overlay, empty document, pen selected.
+pub fn App.new() -> App {
+    App { doc: InkDoc.new() }
+}
+
+/// Pure state transition: every user-visible state change flows through here so it can be
+/// unit-tested without a window host. Platform side effects (reopening the overlay, registering
+/// hotkeys) are derived from the resulting state by the main loop.
+pub fn App.handle(mut a: App, move msg: Msg) {
+    match move msg {
+        .ToggleMode => {
+            a.interactive = !a.interactive
+            a.doc.pointer_up()
+            a.hot_handle = 0u64
+        }
+        .Clear => a.doc.clear(),
+        .Undo => a.doc.undo(),
+        .Pen => a.doc.set_tool(.Pen),
+        .Eraser => a.doc.set_tool(.Eraser),
+        .Color { ink } => a.doc.select_color(ink),
+        .Down { x, y, t } => a.doc.pointer_down(x, y, t),
+        .Move { x, y, t } => a.doc.pointer_move(x, y, t),
+        .Up => a.doc.pointer_up()
+    }
+}

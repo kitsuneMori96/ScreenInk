@@ -1,0 +1,209 @@
+namespace screenink
+
+// Ink domain model and pure document operations. Nothing here touches the window host, input
+// events or the canvas — that keeps every rule below unit-testable without a display.
+
+/// Active drawing tool.
+@derive(Copy, Eq, Show)
+pub enum Tool {
+    Pen
+    Eraser
+}
+
+/// One sampled pointer position and the pen width (logical px) at that point.
+@derive(Copy)
+pub struct Ink {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+}
+
+/// A single pen stroke: its palette id and the ordered points that make it up.
+pub struct Stroke {
+    pub ink: u8
+    pub pts: Vec<Ink>
+}
+
+/// The ink document plus the in-progress pointer gesture. Erasing removes whole strokes that
+/// come within `ERASER_RADIUS` of the pointer; strokes are never split.
+pub struct InkDoc {
+    pub strokes: Vec<Stroke> = []
+    priv tool: Tool = .Pen
+    priv ink: u8 = INK_RED
+    priv drawing: bool = false
+    priv last_x: f32 = 0.0
+    priv last_y: f32 = 0.0
+    priv last_t: u64 = 0u64
+}
+
+/// Empty document with the pen selected.
+pub fn InkDoc.new() -> InkDoc {
+    InkDoc {}
+}
+
+/// Current tool.
+pub fn InkDoc.tool(d: InkDoc) -> Tool {
+    d.tool
+}
+
+/// Current palette id.
+pub fn InkDoc.ink(d: InkDoc) -> u8 {
+    d.ink
+}
+
+/// Whether a pointer gesture is in progress.
+pub fn InkDoc.is_drawing(d: InkDoc) -> bool {
+    d.drawing
+}
+
+/// Number of strokes currently on the canvas.
+pub fn InkDoc.stroke_count(d: InkDoc) -> u64 {
+    d.strokes.len()
+}
+
+/// Maps pointer speed (logical px per ms) to pen width: slow strokes are thick, fast strokes
+/// are thin, clamped to `PEN_WIDTH_MIN..=PEN_WIDTH_MAX`.
+pub fn width_for_speed(speed_px_per_ms: f32) -> f32 {
+    let target = PEN_WIDTH_BASE - speed_px_per_ms * PEN_SPEED_FALLOFF
+    if target < PEN_WIDTH_MIN {
+        PEN_WIDTH_MIN
+    } else if target > PEN_WIDTH_MAX {
+        PEN_WIDTH_MAX
+    } else {
+        target
+    }
+}
+
+/// Segments a stroke of `point_count` points produces when sampled every `stride` points:
+/// indices 0, stride, 2*stride, ... plus the final point, so the stroke always ends exactly at
+/// its last recorded point. A stroke with fewer than two points draws nothing.
+pub fn sampled_segment_count(point_count: u64, stride: u64) -> u64 {
+    if point_count < 2u64 || stride == 0u64 {
+        return 0u64
+    }
+    (point_count - 2u64) / stride + 1u64
+}
+
+/// Segments the whole document would emit at `stride`.
+pub fn InkDoc.segment_count(d: InkDoc, stride: u64) -> u64 {
+    let total: u64 = 0u64
+    for st in d.strokes {
+        total += sampled_segment_count(st.pts.len(), stride)
+    }
+    total
+}
+
+/// Smallest stride (>= 1) whose segment count fits `FRAME_SEGMENT_BUDGET`. Stride 1 means every
+/// recorded point is drawn; larger strides only kick in for very long drawings.
+pub fn InkDoc.choose_stride(d: InkDoc) -> u64 {
+    let stride: u64 = 1u64
+    while d.segment_count(stride) > FRAME_SEGMENT_BUDGET {
+        stride += 1u64
+    }
+    stride
+}
+
+/// Selects the pen with palette id `ink`.
+pub fn InkDoc.set_tool(mut d: InkDoc, tool: Tool) {
+    d.tool = tool
+}
+
+/// Selects a palette color and switches back to the pen.
+pub fn InkDoc.select_color(mut d: InkDoc, ink: u8) {
+    d.ink = ink
+    d.tool = .Pen
+}
+
+/// Removes every stroke and stops the current gesture.
+pub fn InkDoc.clear(mut d: InkDoc) {
+    d.strokes.clear()
+    d.drawing = false
+}
+
+/// Removes the most recent stroke (if any) and stops the current gesture.
+pub fn InkDoc.undo(mut d: InkDoc) {
+    let n = d.stroke_count()
+    if n > 0u64 {
+        d.strokes = d.strokes.slice(0u64, n - 1u64)
+    }
+    d.drawing = false
+}
+
+/// Left button pressed / pointer touched at `(x, y)` at timestamp `t` (nanoseconds).
+/// Pen: starts a new stroke with one point. Eraser: removes strokes under the pointer.
+pub fn InkDoc.pointer_down(mut d: InkDoc, x: f32, y: f32, t: u64) {
+    d.drawing = true
+    d.last_x = x
+    d.last_y = y
+    d.last_t = t
+    if d.tool() is .Eraser {
+        d.erase_at(x, y)
+    } else {
+        let pts: Vec<Ink> = []
+        pts.push(Ink { x, y, w: PEN_WIDTH_START })
+        d.strokes.push(Stroke { ink: d.ink(), pts })
+    }
+}
+
+/// Pointer moved to `(x, y)` at timestamp `t` while pressed.
+pub fn InkDoc.pointer_move(mut d: InkDoc, x: f32, y: f32, t: u64) {
+    if !d.is_drawing() {
+        return
+    }
+    if d.tool() is .Eraser {
+        d.erase_at(x, y)
+    } else {
+        d.extend_pen(x, y, t)
+    }
+}
+
+/// Releases the pointer; the current gesture ends.
+pub fn InkDoc.pointer_up(mut d: InkDoc) {
+    d.drawing = false
+}
+
+/// Appends a point to the active pen stroke if the pointer moved at least
+/// `POINT_MIN_DISTANCE`; computes the width from the time since the previous accepted point.
+fn InkDoc.extend_pen(mut d: InkDoc, x: f32, y: f32, t: u64) {
+    let dx = x - d.last_x
+    let dy = y - d.last_y
+    let dist = std.f32.sqrt(dx * dx + dy * dy)
+    if dist < POINT_MIN_DISTANCE {
+        return
+    }
+    // Timestamps come from the host; a non-monotonic pair is treated as zero elapsed time.
+    let dt_ns = if t > d.last_t { t - d.last_t } else { 0u64 }
+    let dt_ms = dt_ns.to_f32() / 1000000.0
+    let speed: f32 = if dt_ms > 0.0 { dist / dt_ms } else { 0.0 }
+    let w = width_for_speed(speed)
+    let n = d.strokes.len()
+    if n > 0u64 {
+        d.strokes[n - 1u64].pts.push(Ink { x, y, w })
+    }
+    d.last_x = x
+    d.last_y = y
+    d.last_t = t
+}
+
+/// Drops every stroke with a recorded point within `ERASER_RADIUS` of `(x, y)`.
+fn InkDoc.erase_at(mut d: InkDoc, x: f32, y: f32) {
+    let kept: Vec<Stroke> = []
+    for st in move std.mem.take(mut d.strokes) {
+        if !stroke_near(st, x, y, ERASER_RADIUS) {
+            kept.push(st)
+        }
+    }
+    d.strokes = kept
+}
+
+/// True when any recorded point of `st` lies within `r` of `(x, y)`.
+priv fn stroke_near(st: Stroke, x: f32, y: f32, r: f32) -> bool {
+    for p in st.pts {
+        let dx = p.x - x
+        let dy = p.y - y
+        if dx * dx + dy * dy <= r * r {
+            return true
+        }
+    }
+    false
+}

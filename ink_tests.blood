@@ -1,0 +1,209 @@
+namespace screenink
+
+// Pure ink-domain tests: pen dynamics, stroke lifecycle, eraser, undo/clear and the frame
+// segment budget. These need no window host and run in `blood test` in milliseconds.
+
+priv fn approx(got: f32, want: f32) -> bool {
+    let d = got - want
+    d < 0.0001 && d > -0.0001
+}
+
+/// Draws a straight polyline with `n` accepted points starting at `(x, y)` and releases it.
+priv fn add_polyline(mut d: InkDoc, x: f32, y: f32, n: u64) {
+    d.pointer_down(x, y, 0u64)
+    let i: u64 = 1u64
+    while i < n {
+        // 2 px steps are above POINT_MIN_DISTANCE; 1 ms apart keeps width deterministic.
+        d.pointer_move(x + i.to_f32() * 2.0, y, i * 1000000u64)
+        i += 1u64
+    }
+    d.pointer_up()
+}
+
+test "width follows speed and clamps to bounds" {
+    assert approx(width_for_speed(0.0), PEN_WIDTH_BASE)
+    assert approx(width_for_speed(1.0), PEN_WIDTH_BASE - PEN_SPEED_FALLOFF)
+    assert width_for_speed(0.5) < width_for_speed(0.1)
+    assert width_for_speed(1000.0) == PEN_WIDTH_MIN
+    assert width_for_speed(-1000.0) == PEN_WIDTH_MAX
+}
+
+test "new document starts empty with the pen and red selected" {
+    let d = InkDoc.new()
+    assert d.stroke_count() == 0u64
+    let tool = d.tool()
+    assert tool is .Pen
+    assert d.ink() == INK_RED
+    assert !d.is_drawing()
+}
+
+test "pointer down starts a pen stroke with the selected ink" {
+    let d = InkDoc.new()
+    d.select_color(INK_CYAN)
+    assert d.ink() == INK_CYAN
+    d.pointer_down(10.0, 20.0, 1000u64)
+    assert d.is_drawing()
+    assert d.stroke_count() == 1u64
+    let st = d.strokes[0]
+    assert st.ink == INK_CYAN
+    assert st.pts.len() == 1u64
+    assert st.pts[0].x == 10.0
+    assert st.pts[0].y == 20.0
+    assert st.pts[0].w == PEN_WIDTH_START
+    d.pointer_up()
+    assert !d.is_drawing()
+}
+
+test "fast pointer moves produce a thinner stroke than slow ones" {
+    let d = InkDoc.new()
+    d.pointer_down(0.0, 0.0, 0u64)
+    // 10 px in 1 ms: clamped to the minimum width.
+    d.pointer_move(10.0, 0.0, 1000000u64)
+    assert d.strokes[0].pts.len() == 2u64
+    assert d.strokes[0].pts[1].w == PEN_WIDTH_MIN
+    // 2 px in 100 ms (0.02 px/ms): still wide, reduced by the falloff constant.
+    d.pointer_move(12.0, 0.0, 101000000u64)
+    assert d.strokes[0].pts.len() == 3u64
+    assert approx(d.strokes[0].pts[2].w, PEN_WIDTH_BASE - 0.02 * PEN_SPEED_FALLOFF)
+    assert d.strokes[0].pts[2].x == 12.0
+    assert d.strokes[0].pts[2].y == 0.0
+}
+
+test "moves without a press, tiny moves and backward timestamps are handled safely" {
+    let d = InkDoc.new()
+    // Not drawing yet: move must not create a stroke.
+    d.pointer_move(5.0, 5.0, 100u64)
+    assert d.stroke_count() == 0u64
+    assert !d.is_drawing()
+
+    d.pointer_down(0.0, 0.0, 1000u64)
+    // Below POINT_MIN_DISTANCE: ignored.
+    d.pointer_move(0.5, 0.0, 2000u64)
+    assert d.strokes[0].pts.len() == 1u64
+    // Timestamp earlier than the press: treated as zero elapsed time, so speed 0 -> base width.
+    d.pointer_move(5.0, 0.0, 500u64)
+    assert d.strokes[0].pts.len() == 2u64
+    assert approx(d.strokes[0].pts[1].w, PEN_WIDTH_BASE)
+    d.pointer_move(10.0, 0.0, 1500u64)
+    assert d.strokes[0].pts.len() == 3u64
+}
+
+test "eraser removes nearby strokes and never adds ink" {
+    let d = InkDoc.new()
+    add_polyline(mut d, 0.0, 0.0, 3u64) // stroke A: (0,0), (2,0), (4,0)
+    d.select_color(INK_BLUE)
+    add_polyline(mut d, 100.0, 100.0, 3u64) // stroke B: far away
+    assert d.stroke_count() == 2u64
+
+    d.set_tool(.Eraser)
+    let tool = d.tool()
+    assert tool is .Eraser
+
+    // Eraser press within ERASER_RADIUS of B's first point removes all of B, keeps A (red).
+    d.pointer_down(100.0, 112.0, 0u64)
+    assert d.is_drawing()
+    assert d.stroke_count() == 1u64
+    assert d.strokes[0].ink == INK_RED
+
+    // Dragging the eraser near A's first point removes A as well.
+    d.pointer_move(2.0, 5.0, 1000000u64)
+    assert d.stroke_count() == 0u64
+    d.pointer_up()
+
+    // Pressing the eraser on empty canvas does not create a stroke.
+    d.pointer_down(50.0, 50.0, 0u64)
+    d.pointer_up()
+    assert d.stroke_count() == 0u64
+}
+
+test "undo removes one stroke at a time and ends the gesture" {
+    let d = InkDoc.new()
+    add_polyline(mut d, 0.0, 0.0, 2u64)
+    add_polyline(mut d, 20.0, 0.0, 2u64)
+    assert d.stroke_count() == 2u64
+
+    // A gesture in progress is already the newest stroke; undo removes it and stops drawing.
+    d.pointer_down(40.0, 0.0, 0u64)
+    assert d.stroke_count() == 3u64
+    assert d.is_drawing()
+    d.undo()
+    assert d.stroke_count() == 2u64
+    assert !d.is_drawing()
+
+    d.undo()
+    assert d.stroke_count() == 1u64
+    d.undo()
+    assert d.stroke_count() == 0u64
+    // Undo on an empty document is a no-op.
+    d.undo()
+    assert d.stroke_count() == 0u64
+}
+
+test "clear removes every stroke and ends the gesture" {
+    let d = InkDoc.new()
+    add_polyline(mut d, 0.0, 0.0, 2u64)
+    add_polyline(mut d, 20.0, 0.0, 2u64)
+    d.pointer_down(40.0, 0.0, 0u64)
+    assert d.is_drawing()
+    d.clear()
+    assert d.stroke_count() == 0u64
+    assert !d.is_drawing()
+}
+
+test "selecting a color switches back to the pen and applies to new strokes" {
+    let d = InkDoc.new()
+    d.select_color(INK_GREEN)
+    d.set_tool(.Eraser)
+    d.select_color(INK_WHITE)
+    let tool = d.tool()
+    assert tool is .Pen
+    assert d.ink() == INK_WHITE
+    d.pointer_down(0.0, 0.0, 0u64)
+    assert d.strokes[0].ink == INK_WHITE
+}
+
+test "sampled segment counting matches the stride walk" {
+    assert sampled_segment_count(0u64, 1u64) == 0u64
+    assert sampled_segment_count(1u64, 1u64) == 0u64
+    assert sampled_segment_count(2u64, 1u64) == 1u64
+    assert sampled_segment_count(3u64, 1u64) == 2u64
+    assert sampled_segment_count(5u64, 2u64) == 2u64
+    assert sampled_segment_count(8u64, 3u64) == 3u64
+    assert sampled_segment_count(5u64, 0u64) == 0u64
+    // Last point is always included even when it is not on the stride grid.
+    assert sampled_segment_count(7u64, 3u64) == 2u64
+    assert sampled_segment_count(8u64, 3u64) == 3u64
+}
+
+test "stride is 1 while the drawing fits the frame budget" {
+    let d = InkDoc.new()
+    assert d.choose_stride() == 1u64
+
+    add_polyline(mut d, 0.0, 0.0, 11u64)
+    assert d.segment_count(1u64) == 10u64
+    assert d.choose_stride() == 1u64
+}
+
+test "a single very long stroke is decimated to the smallest fitting stride" {
+    let d = InkDoc.new()
+    add_polyline(mut d, 0.0, 0.0, 1001u64)
+    // 1000 segments at stride 1; stride 4 yields floor(999/4)+1 = 250, stride 3 yields 334.
+    assert d.segment_count(1u64) == 1000u64
+    assert d.choose_stride() == 4u64
+    assert d.segment_count(4u64) <= FRAME_SEGMENT_BUDGET
+    assert d.segment_count(3u64) > FRAME_SEGMENT_BUDGET
+}
+
+test "many strokes share one stride so the frame stays inside the budget" {
+    let d = InkDoc.new()
+    let k: u64 = 0u64
+    while k < 30u64 {
+        add_polyline(mut d, 0.0, k.to_f32() * 20.0, 11u64)
+        k += 1u64
+    }
+    // 30 strokes x 10 segments = 300 at stride 1; at stride 2 each stroke yields 5 -> 150.
+    assert d.segment_count(1u64) == 300u64
+    assert d.choose_stride() == 2u64
+    assert d.segment_count(2u64) == 150u64
+    assert d.segment_count(1u64) > FRAME_SEGMENT_BUDGET
+}

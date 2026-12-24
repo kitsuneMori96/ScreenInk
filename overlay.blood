@@ -1,0 +1,30 @@
+namespace screenink
+
+// Platform adapter: overlay window specification and process-wide hotkey registration. These
+// are the only places that encode `ignores_mouse` lifecycle and Win32 hotkey details.
+
+/// Full-screen transparent HUD. `interactive = true` captures pointer input for drawing;
+/// `interactive = false` sets `ignores_mouse` so clicks reach whatever is underneath.
+///
+/// Note: `ignores_mouse` is fixed when the window opens. Switching modes therefore closes and
+/// reopens the overlay (see the main loop in `main.blood`); `App.interactive` is the desired
+/// mode and `App.applied` the mode the currently open window was created with.
+pub fn overlay_spec(interactive: bool) -> ui.app.WindowSpec {
+    ui.app.WindowSpec {
+        kind: .OverlayHud {
+            size: ui.app.Size.new(SCREEN_W, SCREEN_H),
+            origin: .Some(ui.app.Point.new(0.0, 0.0)),
+            ignores_mouse: !interactive,
+            visible: true
+        }
+    }
+}
+
+/// Registers the global hotkeys on the raw window handle `hwnd`. A failed registration (for
+/// example when another application already owns the key combination) is non-fatal: the
+/// toolbar and the in-window shortcuts keep working.
+pub fn register_hotkeys(hwnd: u64) needs { ui.WindowHost } {
+    let mods = ui.engine.mac_mod_bits(ui.Mods { ctrl: true, shift: true }).to_u64()
+    let _ = ui.WindowHost.register_hotkey(hwnd, HOTKEY_TOGGLE.to_u64(), VK_D, mods)
+    let _ = ui.WindowHost.register_hotkey(hwnd, HOTKEY_ERASER.to_u64(), VK_E, mods)
+}
