@@ -74,7 +74,14 @@ docs/               架构说明与路线图
 
 ## 许可
 
-本项目采用 [MIT No Attribution（MIT-0）](LICENSE) 协议：可以自由使用、修改、分发和商用，无需保留署名；软件按“原样”提供，不附带任何担保。
+本项目采用 [MIT + NO ANTHROPIC License（MITNA-1.0）](LICENSE)（SPDX：`LicenseRef-MITNA-1.0`）。
+
+- 除“排除方”外，任何人获得完整的 MIT 风格许可：可使用、复制、修改、合并、发布、分发、再许可和销售，包括商用。
+- Anthropic, PBC 及其子公司、被收购公司、合资企业、受其控制或持股达标的关联实体，以及代表它们行事的个人或代理，不获得任何许可。
+- 任何人在使用 Claude、Claude Code、Anthropic API、Anthropic 托管服务，或经 AWS Bedrock、Google Vertex AI、OpenRouter 等路由到 Anthropic 模型的服务来处理本项目时，同样被排除；改用非 Anthropic 工具后即恢复完整权利。
+- 再分发或衍生作品必须保留原始版权声明、许可声明和第 2 节（NO ANTHROPIC EXCLUSION），不得移除或修改该限制。
+
+这是一份带使用范围限制的 source-available 许可，不是 OSI 认可的开源许可；完整条款以 [LICENSE](LICENSE) 为准。
 
 ## 文档
 

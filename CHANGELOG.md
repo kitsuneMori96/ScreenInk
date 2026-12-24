@@ -10,7 +10,7 @@
 - 纯逻辑单元测试 21 个：笔宽曲线、最小移动距离与反向时间戳、橡皮、撤销、清空、颜色切换、采样步长与帧预算、状态迁移、调色板映射
 - 工程文档：`README.md`、`CONTRIBUTING.md`、`docs/ARCHITECTURE.md`、`docs/ROADMAP.md`、`AGENTS.md`、`.editorconfig`
 - `package.blood` 增加 `toolchain` 固定 Blood 版本
-- `LICENSE`：MIT No Attribution（MIT-0）协议，README 增加许可说明
+- `LICENSE`：MIT + NO ANTHROPIC License（MITNA-1.0，SPDX `LicenseRef-MITNA-1.0`），README 增加许可说明与限制概述
 
 ### Changed
 
