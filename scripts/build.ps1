@@ -140,6 +140,12 @@ Write-Host "Blood: $bloodExe"
 Write-Host "Clang: $clangExe"
 Write-Host "Tasks: $($tasks -join ', ')"
 
+# Fresh clones have no .blood package cache; package.lock requires provenance receipts, so
+# fetch dependencies once before the first check/test/build.
+if (-not (Test-Path -LiteralPath (Join-Path $repoRoot '.blood'))) {
+    Invoke-Blood -Arguments @('pkg', 'fetch')
+}
+
 foreach ($t in $tasks) {
     switch ($t) {
         'check' { Invoke-Blood -Arguments @('check') }

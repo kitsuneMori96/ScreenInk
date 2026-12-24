@@ -77,7 +77,7 @@ pwsh -NoProfile -File scripts/build.ps1 -Task build -Dev   # -O0 且保留 dbg �
 - 用户可见行为变化：更新 `README.md`（功能、快捷键表、已知限制）。
 - 设计或边界变化：更新 `docs/ARCHITECTURE.md` 的模块说明与决策记录。
 - 完成路线图条目：在 `CHANGELOG.md` 的 `Unreleased` 下记录，并更新 `docs/ROADMAP.md` 勾选状态。
-- Blood 版本升级：更新 `package.blood` 的 `toolchain`、`package.lock`、README 与 CI 中的版本号，并在 CHANGELOG 记录。
+- Blood 版本升级：更新 `package.blood` 的 `toolchain`、`package.lock`、README 与 AGENTS 中的版本描述，并在 CHANGELOG 记录。
 
 ## 提交前检查清单
 

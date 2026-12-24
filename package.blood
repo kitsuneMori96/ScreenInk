@@ -1,7 +1,7 @@
 Package {
     name: "screenink"
     version: "0.1.0"
-    // Compiler version this package is verified against (see CONTRIBUTING.md / CI).
+    // Compiler version this package is verified against (see CONTRIBUTING.md).
     toolchain: "0.0.22"
     entry: "screenink.main"
     deps: [
