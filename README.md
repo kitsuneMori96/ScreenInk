@@ -7,28 +7,30 @@
 ## 功能
 
 - 全屏透明置顶覆盖层（`OverlayHud`），启动即穿透，不挡底层窗口
-- 全局热键 `Ctrl+Alt+D`（或 `Ctrl+Shift+D`）在「书写 / 穿透」模式间切换，切换后墨迹保留
+- 全局热键 `Alt+Z` 在「书写 / 穿透」模式间切换，切换后墨迹保留（被占用时可用备用 `Ctrl+Alt+D`）
 - 画笔、橡皮擦、撤销、清空、6 种颜色，顶部工具栏可点
 - 真实数位板压感：通过 Win32 `WM_POINTER` 读取笔压，压力越大笔迹越粗；鼠标或无压感的笔回退到运笔速度模拟（快细慢粗）
 - 防误触：触摸输入（手指/手掌）被吞掉，不会画出笔迹；只有笔尖接触才落笔（笔尾橡皮与侧键暂不参与绘制）
+- 墨迹分页绘制：每页最多 250 条线段，笔迹变多时自动增加画布页，旧笔迹保持原始采样精度，不会整体抽稀成折线
 
 ## 操作
 
 | 按键 | 作用 |
 |---|---|
-| `Ctrl+Alt+D`（或 `Ctrl+Shift+D`） | 书写 ↔ 穿透（全局热键，两个组合同时注册，哪个没被占用就用哪个） |
-| `Ctrl+Alt+E`（或 `Ctrl+Shift+E`） | 切到橡皮擦（全局热键，同上） |
+| `Alt+Z` | 书写 ↔ 穿透（全局热键主组合） |
+| `Ctrl+Alt+D` | 书写 ↔ 穿透（备用全局热键，`Alt+Z` 被占用时使用） |
+| `Ctrl+Shift+E`（或 `Ctrl+Alt+E`） | 切到橡皮擦（全局热键，两个组合同时注册，哪个没被占用就用哪个） |
 | `B` / `E` | 画笔 / 橡皮擦 |
 | `C` | 清空 |
 | `Ctrl+Z` | 撤销上一笔 |
 | `1`–`6` | 红 / 黄 / 绿 / 青 / 蓝 / 白 |
 | `Esc` | 回穿透模式（仅书写模式有效） |
 
-说明：Edge / Chrome 默认占用 `Ctrl+Shift+D`（收藏所有标签页），Windows 不允许重复注册同一个全局热键，所以切换/橡皮都额外注册了 `Ctrl+Alt+D` / `Ctrl+Alt+E` 作为备用，浏览器开着也不影响使用。`Ctrl+Shift+C` 在 Windows 上被其他程序占用，注册会失败，所以清空只保留 `C` 键和工具栏按钮。全局热键注册失败不影响工具栏和窗口内快捷键。
+说明：Edge / Chrome 默认占用 `Ctrl+Shift+D`（收藏所有标签页），Windows 不允许重复注册同一个全局热键，所以切换主组合改用 `Alt+Z`，并保留 `Ctrl+Alt+D` 作为备用；橡皮同时注册 `Ctrl+Shift+E` 与 `Ctrl+Alt+E`。`Ctrl+Shift+C` 在 Windows 上被其他程序占用，注册会失败，所以清空只保留 `C` 键和工具栏按钮。全局热键注册失败不影响工具栏和窗口内快捷键。
 
 ## 快速开始
 
-运行已构建好的 `screenink.exe` 即可，启动后默认是穿透模式，按 `Ctrl+Shift+D` 开始书写。
+运行已构建好的 `screenink.exe` 即可，启动后默认是穿透模式，按 `Alt+Z` 开始书写。
 
 环境要求：Windows 10/11 x64、[Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22)、LLVM/Clang 16+、Visual Studio Build Tools（C++ 工作负载，链接 `ui` 包的 C 壳需要）。
 
@@ -50,10 +52,10 @@ pwsh -NoProfile -File scripts/build.ps1 -Task build -Dev
 ```
 main.blood          入口与组合根：ui.app.Runner 主循环、窗口重建、热键重注册
 app.blood           App 状态、Msg 定义、App.handle 纯状态迁移
-config.blood        所有可调常量（窗口尺寸、笔宽参数、帧预算、热键 id/虚拟键码）
+config.blood        所有可调常量（窗口尺寸、笔宽参数、分页预算、热键 id/虚拟键码）
 palette.blood       调色板：INK_* 常量与 ink_color 映射
-ink.blood           墨迹领域模型与纯操作：InkDoc / Stroke / Ink，落笔、延伸、擦除、撤销、采样步长
-render.blood        渲染适配：InkDoc → ui.canvas.Ctx
+ink.blood           墨迹领域模型与纯操作：InkDoc / Stroke / Ink / InkPage，落笔、延伸、擦除、撤销、分页规划
+render.blood        渲染适配：按 InkPage 把 InkDoc 画到 ui.canvas.Ctx
 input.blood         输入适配：ui.InputEvent → Msg（按事件时间戳匹配笔压）
 view.blood          视图：画布、快捷键绑定、工具栏
 overlay.blood       平台适配：OverlayHud 规格与全局热键注册
@@ -73,7 +75,7 @@ docs/               架构说明与路线图
 - 书写模式与穿透模式切换会关闭并重建覆盖层窗口（`ignores_mouse` 是开窗属性）
 - 书写模式下底层画面会轻微泛白（原因未定位，穿透模式无此现象）
 - 覆盖层尺寸写死为 1536×864，未适配其他分辨率与多显示器
-- 画布每帧上限 250 条线段（预留余量，`ui.canvas` 硬上限 256）：长笔迹会按步长抽样，超长时折线感会变明显
+- 分页渲染：每页上限 250 条线段（`ui.canvas` 硬上限 256），超出后新开一页（每页一个全屏 canvas）；普通笔迹始终按原始点绘制，只有单笔超过 250 段时该笔才在独占页内抽样，超长单笔仍有折线感
 - 橡皮只按已记录的顶点判断距离，可能漏擦线段中段
 
 ## 许可

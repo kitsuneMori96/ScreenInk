@@ -20,15 +20,18 @@ pub fn overlay_spec(interactive: bool) -> ui.app.WindowSpec {
     }
 }
 
-/// Registers the global hotkeys on the raw window handle `hwnd`: both `Ctrl+Shift+<key>` and
-/// the `Ctrl+Alt+<key>` fallback for toggle and eraser. A failed registration (for example when
-/// Edge/Chrome already owns `Ctrl+Shift+D`) is non-fatal and independent per combo: the first
-/// combo that registers still works, and the toolbar and in-window shortcuts keep working.
+/// Registers the global hotkeys on the raw window handle `hwnd`: `Alt+Z` (toggle) with
+/// `Ctrl+Alt+D` as fallback, and `Ctrl+Shift+E` / `Ctrl+Alt+E` (eraser). A failed registration
+/// (for example when Edge/Chrome already owns `Ctrl+Shift+D`) is non-fatal and independent per
+/// combo: the other combos still work, and the toolbar and in-window shortcuts keep working.
+//
+// `mac_mod_bits` names follow macOS: `cmd` is Ctrl, `shift` is Shift and `opt` is Alt on
+// Windows (`Mods.ctrl` is the Windows key). A plain `Alt+Z` is `Mods { opt: true }`.
 pub fn register_hotkeys(hwnd: u64) needs { ui.WindowHost } {
+    let alt = ui.engine.mac_mod_bits(ui.Mods { opt: true }).to_u64()
     let ctrl_shift = ui.engine.mac_mod_bits(ui.Mods { ctrl: true, shift: true }).to_u64()
-    // `mac_mod_bits` names follow macOS: `cmd` is Ctrl and `opt` is Alt on Windows.
     let ctrl_alt = ui.engine.mac_mod_bits(ui.Mods { cmd: true, opt: true }).to_u64()
-    let _ = ui.WindowHost.register_hotkey(hwnd, HOTKEY_TOGGLE.to_u64(), VK_D, ctrl_shift)
+    let _ = ui.WindowHost.register_hotkey(hwnd, HOTKEY_TOGGLE.to_u64(), VK_Z, alt)
     let _ = ui.WindowHost.register_hotkey(hwnd, HOTKEY_TOGGLE_ALT.to_u64(), VK_D, ctrl_alt)
     let _ = ui.WindowHost.register_hotkey(hwnd, HOTKEY_ERASER.to_u64(), VK_E, ctrl_shift)
     let _ = ui.WindowHost.register_hotkey(hwnd, HOTKEY_ERASER_ALT.to_u64(), VK_E, ctrl_alt)

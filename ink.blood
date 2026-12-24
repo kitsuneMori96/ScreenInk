@@ -97,23 +97,62 @@ pub fn sampled_segment_count(point_count: u64, stride: u64) -> u64 {
     (point_count - 2u64) / stride + 1u64
 }
 
-/// Segments the whole document would emit at `stride`.
-pub fn InkDoc.segment_count(d: InkDoc, stride: u64) -> u64 {
-    let total: u64 = 0u64
-    for st in d.strokes {
-        total += sampled_segment_count(st.pts.len(), stride)
-    }
-    total
+/// One canvas page of a frame: strokes in `start..end` drawn at `stride`. A page never emits
+/// more than `PAGE_SEGMENT_BUDGET` segments, so it fits a single `ui.canvas` (hard limit 256).
+/// `ui.canvas` only holds 256 segments per canvas, so the painter stacks one canvas per page
+/// instead of decimating the whole document to fit one canvas.
+@derive(Copy, Eq, Show)
+pub struct InkPage {
+    pub start: u64
+    pub end: u64
+    pub stride: u64
 }
 
-/// Smallest stride (>= 1) whose segment count fits `FRAME_SEGMENT_BUDGET`. Stride 1 means every
-/// recorded point is drawn; larger strides only kick in for very long drawings.
-pub fn InkDoc.choose_stride(d: InkDoc) -> u64 {
+/// Smallest stride (>= 1) at which a stroke of `point_count` points fits one page.
+priv fn stride_for_page(point_count: u64) -> u64 {
     let stride: u64 = 1u64
-    while d.segment_count(stride) > FRAME_SEGMENT_BUDGET {
+    while sampled_segment_count(point_count, stride) > PAGE_SEGMENT_BUDGET {
         stride += 1u64
     }
     stride
+}
+
+/// Splits the document into canvas pages in stroke order. Each page is a contiguous run of
+/// strokes drawn at one stride, and a stroke is never split across pages. New strokes spill
+/// into a new page instead of making every earlier page coarser, so existing handwriting keeps
+/// full detail as the document grows. Only a single stroke longer than a whole page is sampled
+/// (at its smallest fitting stride) on a page of its own.
+pub fn InkDoc.plan_pages(d: InkDoc) -> Vec<InkPage> {
+    let pages: Vec<InkPage> = []
+    let total = d.strokes.len()
+    let start: u64 = 0u64
+    let segments: u64 = 0u64
+    let ix: u64 = 0u64
+    while ix < total {
+        let n = d.strokes[ix].pts.len()
+        let segs = if n >= 2u64 { n - 1u64 } else { 0u64 }
+        if segs > PAGE_SEGMENT_BUDGET {
+            if ix > start {
+                pages.push(InkPage { start, end: ix, stride: 1u64 })
+            }
+            pages.push(InkPage { start: ix, end: ix + 1u64, stride: stride_for_page(n) })
+            ix += 1u64
+            start = ix
+            segments = 0u64
+        } else {
+            if segments + segs > PAGE_SEGMENT_BUDGET && ix > start {
+                pages.push(InkPage { start, end: ix, stride: 1u64 })
+                start = ix
+                segments = 0u64
+            }
+            segments += segs
+            ix += 1u64
+        }
+    }
+    if total > start {
+        pages.push(InkPage { start, end: total, stride: 1u64 })
+    }
+    pages
 }
 
 /// Selects the pen with palette id `ink`.

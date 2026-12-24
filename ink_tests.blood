@@ -211,35 +211,86 @@ test "sampled segment counting matches the stride walk" {
     assert sampled_segment_count(8u64, 3u64) == 3u64
 }
 
-test "stride is 1 while the drawing fits the frame budget" {
+test "pages stay empty without strokes and a small drawing is one full-detail page" {
     let d = InkDoc.new()
-    assert d.choose_stride() == 1u64
+    assert d.plan_pages().len() == 0u64
 
-    add_polyline(mut d, 0.0, 0.0, 11u64)
-    assert d.segment_count(1u64) == 10u64
-    assert d.choose_stride() == 1u64
+    add_polyline(mut d, 0.0, 0.0, 11u64) // 10 segments
+    let pages = d.plan_pages()
+    assert pages.len() == 1u64
+    assert pages[0].start == 0u64
+    assert pages[0].end == 1u64
+    assert pages[0].stride == 1u64
 }
 
-test "a single very long stroke is decimated to the smallest fitting stride" {
-    let d = InkDoc.new()
-    add_polyline(mut d, 0.0, 0.0, 1001u64)
-    // 1000 segments at stride 1; stride 4 yields floor(999/4)+1 = 250, stride 3 yields 334.
-    assert d.segment_count(1u64) == 1000u64
-    assert d.choose_stride() == 4u64
-    assert d.segment_count(4u64) <= FRAME_SEGMENT_BUDGET
-    assert d.segment_count(3u64) > FRAME_SEGMENT_BUDGET
-}
-
-test "many strokes share one stride so the frame stays inside the budget" {
+test "extra strokes spill into additional pages instead of decimating earlier ones" {
     let d = InkDoc.new()
     let k: u64 = 0u64
     while k < 30u64 {
         add_polyline(mut d, 0.0, k.to_f32() * 20.0, 11u64)
         k += 1u64
     }
-    // 30 strokes x 10 segments = 300 at stride 1; at stride 2 each stroke yields 5 -> 150.
-    assert d.segment_count(1u64) == 300u64
-    assert d.choose_stride() == 2u64
-    assert d.segment_count(2u64) == 150u64
-    assert d.segment_count(1u64) > FRAME_SEGMENT_BUDGET
+    // 30 strokes x 10 segments = 300: the first 25 strokes (250 segments) fill page 0, the
+    // remaining 5 strokes (50 segments) go to page 1; both pages keep stride 1.
+    let pages = d.plan_pages()
+    assert pages.len() == 2u64
+    assert pages[0].start == 0u64
+    assert pages[0].end == 25u64
+    assert pages[0].stride == 1u64
+    assert pages[1].start == 25u64
+    assert pages[1].end == 30u64
+    assert pages[1].stride == 1u64
+    let first = pages[0]
+    assert sampled_segment_count(d.strokes[0].pts.len(), first.stride) * 25u64 == PAGE_SEGMENT_BUDGET
+}
+
+test "a single stroke longer than a page is sampled to fit its own page" {
+    let d = InkDoc.new()
+    add_polyline(mut d, 0.0, 0.0, 1001u64)
+    // 1000 segments at stride 1; stride 4 yields floor(999/4)+1 = 250, stride 3 yields 334.
+    let pages = d.plan_pages()
+    assert pages.len() == 1u64
+    assert pages[0].start == 0u64
+    assert pages[0].end == 1u64
+    assert pages[0].stride == 4u64
+    assert sampled_segment_count(1001u64, pages[0].stride) <= PAGE_SEGMENT_BUDGET
+    assert sampled_segment_count(1001u64, pages[0].stride - 1u64) > PAGE_SEGMENT_BUDGET
+}
+
+test "strokes around an oversized stroke keep full detail on their own pages" {
+    let d = InkDoc.new()
+    add_polyline(mut d, 0.0, 0.0, 11u64) // 10 segments
+    add_polyline(mut d, 0.0, 20.0, 1001u64) // 1000 segments, gets its own sampled page
+    add_polyline(mut d, 0.0, 40.0, 11u64) // 10 segments
+    let pages = d.plan_pages()
+    assert pages.len() == 3u64
+    assert pages[0].start == 0u64
+    assert pages[0].end == 1u64
+    assert pages[0].stride == 1u64
+    assert pages[1].start == 1u64
+    assert pages[1].end == 2u64
+    assert pages[1].stride == 4u64
+    assert pages[2].start == 2u64
+    assert pages[2].end == 3u64
+    assert pages[2].stride == 1u64
+}
+
+test "many short strokes never push any page past the segment budget" {
+    let d = InkDoc.new()
+    let k: u64 = 0u64
+    while k < 120u64 {
+        add_polyline(mut d, 0.0, k.to_f32(), 6u64) // 5 segments each -> 600 segments
+        k += 1u64
+    }
+    let pages = d.plan_pages()
+    assert pages.len() == 3u64
+    let covered: u64 = 0u64
+    for page in pages {
+        assert page.stride == 1u64
+        let segs: u64 = (page.end - page.start) * 5u64
+        assert segs > 0u64
+        assert segs <= PAGE_SEGMENT_BUDGET
+        covered += page.end - page.start
+    }
+    assert covered == 120u64
 }

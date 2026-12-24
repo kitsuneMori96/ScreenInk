@@ -6,9 +6,20 @@ namespace screenink
 /// Top-level view: full-screen ink canvas, in-window shortcuts, and the toolbar while drawing.
 pub fn draw(app: App, mut v: ui.View<Msg>) needs { PenWin } {
     v.stack("root", ui.Box { w: .Fixed(SCREEN_W), h: .Fixed(SCREEN_H) }, |mut v| {
-        v.canvas("ink", ui.Size { w: SCREEN_W, h: SCREEN_H }, |mut c, _| {
-            paint_doc(app.doc, mut c)
-        })
+        // One stacked full-screen canvas per `InkPage`: a canvas holds at most 256 segments, so
+        // paging keeps every stroke at full detail instead of decimating the whole document.
+        let pages = app.doc.plan_pages()
+        for i in 0..pages.len() {
+            let page = pages[i]
+            v.stack_at("ink-page", i, ui.Box { w: .Fixed(SCREEN_W), h: .Fixed(SCREEN_H) }, |mut v| {
+                v.canvas("ink", ui.Size { w: SCREEN_W, h: SCREEN_H }, |mut c, _| {
+                    paint_page(app.doc, page, mut c)
+                })
+            })
+        }
+        // `on_input` attaches to the node just closed. Keep that node independent of the page
+        // count so adding a page (including the first stroke) never invalidates the active grip.
+        v.stack("ink-input", ui.Box { w: .Fixed(SCREEN_W), h: .Fixed(SCREEN_H) }, |_| {})
         v.on_input(|move e| canvas_reply(move e))
         bind_keys(mut v)
         if app.interactive {
@@ -54,7 +65,7 @@ priv fn toolbar(mut v: ui.View<Msg>) {
             v.button("c-cyan", "Cyan [4]", Msg.Color { ink: INK_CYAN })
             v.button("c-blue", "Blue [5]", Msg.Color { ink: INK_BLUE })
             v.button("c-white", "White [6]", Msg.Color { ink: INK_WHITE })
-            v.button("pass-through", "Pass-through [Ctrl+Alt+D]", Msg.ToggleMode)
+            v.button("pass-through", "Pass-through [Alt+Z]", Msg.ToggleMode)
         })
     })
 }

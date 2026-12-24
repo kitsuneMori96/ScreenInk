@@ -1,14 +1,16 @@
 namespace screenink
 
-// Rendering adapter: turns the ink document into canvas line segments. All sampling policy
-// (stride, budget) lives in `ink.blood`; this file only walks the sampled points.
+// Rendering adapter: turns one canvas page of the ink document into canvas line segments. All
+// page packing policy (budget, stride) lives in `ink.blood`; this file only walks the points.
 
-/// Paints every stroke of `d` into the canvas context, decimating long drawings so one frame
-/// never exceeds `FRAME_SEGMENT_BUDGET` segments (canvas hard limit is 256).
-pub fn paint_doc(d: InkDoc, mut c: ui.canvas.Ctx) {
-    let stride = d.choose_stride()
-    for st in d.strokes {
-        paint_stroke(st, stride, mut c)
+/// Paints the strokes of `page` into a single canvas context. `plan_pages` guarantees the page
+/// fits `PAGE_SEGMENT_BUDGET` segments (below the canvas hard limit of 256), so nothing is
+/// dropped by the canvas.
+pub fn paint_page(d: InkDoc, page: InkPage, mut c: ui.canvas.Ctx) {
+    let i = page.start
+    while i < page.end {
+        paint_stroke(d.strokes[i], page.stride, mut c)
+        i += 1u64
     }
 }
 

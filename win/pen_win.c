@@ -149,6 +149,12 @@ static LRESULT CALLBACK pen_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
     if (msg == WM_POINTERDOWN || msg == WM_POINTERUPDATE || msg == WM_POINTERUP) {
         if (pen_handle_pointer(hwnd, msg, wp) == PEN_PTR_SWALLOW) return 0;
     }
+    // Windows sometimes posts a synthetic mouse move at the physical cursor while a pen is in
+    // contact. It has no left button and is not one of our translated messages; letting it
+    // through would make `ui` deliver a hover `Move` that extends the active pen stroke.
+    if (msg == WM_MOUSEMOVE && g_active_pointer != 0u && (wp & MK_LBUTTON) == 0u) {
+        return 0;
+    }
 
     WNDPROC prev = g_prev_proc;
     if (prev != NULL) {

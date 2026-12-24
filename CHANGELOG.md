@@ -14,21 +14,25 @@
 - 真实数位板压感：`win/pen_win.c` 通过根包 FFI 子类化覆盖层窗口，拦截 `WM_POINTER` 读取笔压并合成 `ui` 消费的鼠标消息；`pen.blood` 归一化压力（0..1024 → 0.0..=1.0）
 - 触摸输入被垫片吞掉，手指/手掌不再误画；笔悬停、笔尾橡皮与侧键不落墨
 - 新增 `pen_tests.blood`，并补充压力笔宽映射、压力优先于速度、回退速度与压力经 `Msg` 传递的测试（共 27 个纯逻辑单测）
+- 分页规划测试：空/小文档单页、新笔画溢出新页、单笔超页抽样、超大笔前后笔画独立页、短笔画多页不超预算（共 29 个纯逻辑单测）
 
 ### Changed
 
 - 拆分单体 `main.blood` 为 `config` / `palette` / `ink` / `render` / `input` / `view` / `overlay` / `app` / `main`，所有状态迁移集中到纯函数 `App.handle`
-- 画布抽样改为对整份文档取统一最小步长（`InkDoc.choose_stride`），保证每帧不超过 250 段；移除了“只画最后 230 笔”的截断逻辑
+- 画布改为分页渲染（`InkDoc.plan_pages` + 每页一个全屏 `ui.canvas`）：每页不超过 250 段、普通笔画 `stride = 1`，新笔画装不下时新开一页而非抽稀整份文档；移除了“只画最后 230 笔”的截断逻辑（单笔超过 250 段时仍在该笔独占页内按最小步长抽样）
 - 橡皮擦、工具判断、笔宽计算统一走 `InkDoc` 方法；`InkDoc.undo` 改用 `stroke_count()`
 - 反向时间戳（当前点时间早于上一点）按 0 间隔处理，避免无符号下溢
 - 笔宽改为“有笔压按压力线性映射 `PEN_WIDTH_MIN..=PEN_WIDTH_MAX`，否则按速度模拟”；`InkDoc.pointer_down/pointer_move/extend_pen` 与 `Msg.Down/Move` 增加可选 `pressure` 参数
 - 主循环在窗口重建后除重注册热键外还会重新挂接压感子类，退出时恢复原窗口过程
 - `package.blood` 增加根包 FFI 配置（编译 `win/pen_win.c` 并链接 `user32`）
-- 全局热键成对注册：切换 `Ctrl+Alt+D` / `Ctrl+Shift+D`，橡皮 `Ctrl+Alt+E` / `Ctrl+Shift+E`；工具栏标签改为 `Ctrl+Alt+D` / `Ctrl+Alt+E`，避免 `Ctrl+Shift+D` 被 Edge/Chrome 占用时功能完全失效
+- 全局热键调整：切换主组合改为 `Alt+Z`（`Ctrl+Alt+D` 保留为备用），橡皮保留 `Ctrl+Shift+E` / `Ctrl+Alt+E`；工具栏标签改为 `Pass-through [Alt+Z]`、`Eraser [E / Ctrl+Alt+E]`，避开 Edge/Chrome 占用的 `Ctrl+Shift+D`
 
 ### Fixed
 
-- 修复长文档在极端点数下仍可能超出画布 256 段上限的问题（步长上限 512 改为按预算求最小步长）
+- 修复墨迹增多后整份文档被抽稀成折线的问题：改为按笔画分页渲染，旧笔迹始终保持 `stride = 1` 的原始采样精度
+- 修复分页后第一笔/换页时的 `Up` 丢失导致画笔保持绘制状态、后续悬停移动被接到当前笔迹拉出额外斜线的问题：`view.draw` 用固定的全屏 `ink-input` 节点承接 `on_input`，不随页数变化
+- 修复合成笔迹出现到物理鼠标光标位置的斜线：`win/pen_win.c` 在笔接触期间吞掉系统补发的无 `MK_LBUTTON` 的 `WM_MOUSEMOVE`
+- 修复长文档超出画布 256 段上限的问题：现在由分页保证每页 ≤250 段，仅单笔超过一页时按最小可行步长抽样
 - 修复合成的鼠标事件全部得到相同笔宽的问题：压力样本按 `blood_ui_now_ns()` 时间戳与 `InputEvent.time_ns` 配对（2ms 容差，命中后消费一次），避免旧笔压污染后续真实鼠标事件
 - `WM_POINTERUP` 的 `pressure` 字段残留上一帧值，改为仅在 `penMask & PEN_MASK_PRESSURE` 时采信压力，避免抬笔被误判
 

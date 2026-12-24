@@ -11,9 +11,10 @@ pub const WINDOW_TITLE: str = "ScreenInk"
 pub const SCREEN_W: f32 = 1536.0
 pub const SCREEN_H: f32 = 864.0
 
-/// Line segments emitted per frame. `ui.canvas.CTX_STROKES` is 256, so the painter keeps a
-/// small safety margin and decimates strokes (`InkDoc.choose_stride`) when a drawing exceeds it.
-pub const FRAME_SEGMENT_BUDGET: u64 = 250u64
+/// Line segments one canvas page may emit. `ui.canvas.CTX_STROKES` is 256, so each page keeps
+/// a small safety margin; `InkDoc.plan_pages` adds another canvas page when a stroke no longer
+/// fits instead of decimating the whole drawing.
+pub const PAGE_SEGMENT_BUDGET: u64 = 250u64
 
 /// Pen dynamics in logical pixels and logical pixels per millisecond. A pressure pen maps its
 /// normalized pressure linearly to `PEN_WIDTH_MIN..=PEN_WIDTH_MAX`; mouse input (or a digitizer
@@ -35,16 +36,17 @@ pub const POINT_MIN_DISTANCE: f32 = 1.2
 pub const ERASER_RADIUS: f32 = 14.0
 
 /// Global hotkey ids (must be unique, 1..=0xBFFF for Win32 `RegisterHotKey`).
-/// Each action has two combos: `Ctrl+Shift+<key>` and the `Ctrl+Alt+<key>` fallback. Browsers
-/// (Edge/Chrome) already own `Ctrl+Shift+D` for "bookmark all tabs", and Windows rejects a
-/// conflicting `RegisterHotKey`; the fallback keeps the action reachable without any setup.
+/// Toggle uses `Alt+Z` with `Ctrl+Alt+D` as a fallback; eraser keeps `Ctrl+Shift+E` and
+/// `Ctrl+Alt+E`. Each combo registers independently, so one being owned by another app (Edge
+/// owns `Ctrl+Shift+D` for "bookmark all tabs") only disables that combo.
 pub const HOTKEY_TOGGLE: u32 = 1u32
 pub const HOTKEY_ERASER: u32 = 3u32
 pub const HOTKEY_TOGGLE_ALT: u32 = 5u32
 pub const HOTKEY_ERASER_ALT: u32 = 6u32
 
-/// Win32 virtual-key codes for the global hotkeys (`D` = toggle, `E` = eraser).
+/// Win32 virtual-key codes for the global hotkeys (`Z`/`D` = toggle, `E` = eraser).
 /// `Ctrl+Shift+C` could not be registered on Windows (0x43 is commonly taken), so Clear stays
 /// on the in-window `C` key and the toolbar button.
+pub const VK_Z: u64 = 0x5Au64
 pub const VK_D: u64 = 0x44u64
 pub const VK_E: u64 = 0x45u64
