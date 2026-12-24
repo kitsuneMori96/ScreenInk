@@ -1,6 +1,11 @@
 Package {
     name: "screenink"
     version: "0.1.0"
+    // Compiler version this package is verified against (see CONTRIBUTING.md / CI).
+    toolchain: "0.0.22"
     entry: "screenink.main"
-    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "ui.app", source: .Blood, allow_ffi: true }]
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+    ]
 }
