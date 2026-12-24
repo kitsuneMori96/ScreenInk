@@ -74,6 +74,19 @@ pub fn width_for_speed(speed_px_per_ms: f32) -> f32 {
     }
 }
 
+/// Maps normalized stylus pressure (`0.0..=1.0`, clamped) linearly to pen width
+/// `PEN_WIDTH_MIN..=PEN_WIDTH_MAX`: light touches are thin, full pressure is thick.
+pub fn width_for_pressure(pressure: f32) -> f32 {
+    let p = if pressure < 0.0 {
+        0.0
+    } else if pressure > 1.0 {
+        1.0
+    } else {
+        pressure
+    }
+    PEN_WIDTH_MIN + (PEN_WIDTH_MAX - PEN_WIDTH_MIN) * p
+}
+
 /// Segments a stroke of `point_count` points produces when sampled every `stride` points:
 /// indices 0, stride, 2*stride, ... plus the final point, so the stroke always ends exactly at
 /// its last recorded point. A stroke with fewer than two points draws nothing.
@@ -130,8 +143,9 @@ pub fn InkDoc.undo(mut d: InkDoc) {
 }
 
 /// Left button pressed / pointer touched at `(x, y)` at timestamp `t` (nanoseconds).
+/// `pressure` is normalized stylus pressure (`Some(0.0..=1.0)`) or `None` for mouse input.
 /// Pen: starts a new stroke with one point. Eraser: removes strokes under the pointer.
-pub fn InkDoc.pointer_down(mut d: InkDoc, x: f32, y: f32, t: u64) {
+pub fn InkDoc.pointer_down(mut d: InkDoc, x: f32, y: f32, t: u64, pressure: Option<f32>) {
     d.drawing = true
     d.last_x = x
     d.last_y = y
@@ -139,21 +153,24 @@ pub fn InkDoc.pointer_down(mut d: InkDoc, x: f32, y: f32, t: u64) {
     if d.tool() is .Eraser {
         d.erase_at(x, y)
     } else {
+        // Mouse presses keep the established starting width; a pen starts from its pressure.
+        let w = if pressure is .Some(p) { width_for_pressure(p) } else { PEN_WIDTH_START }
         let pts: Vec<Ink> = []
-        pts.push(Ink { x, y, w: PEN_WIDTH_START })
+        pts.push(Ink { x, y, w })
         d.strokes.push(Stroke { ink: d.ink(), pts })
     }
 }
 
-/// Pointer moved to `(x, y)` at timestamp `t` while pressed.
-pub fn InkDoc.pointer_move(mut d: InkDoc, x: f32, y: f32, t: u64) {
+/// Pointer moved to `(x, y)` at timestamp `t` while pressed. `pressure` follows the same
+/// convention as `pointer_down`; `None` falls back to speed-based width.
+pub fn InkDoc.pointer_move(mut d: InkDoc, x: f32, y: f32, t: u64, pressure: Option<f32>) {
     if !d.is_drawing() {
         return
     }
     if d.tool() is .Eraser {
         d.erase_at(x, y)
     } else {
-        d.extend_pen(x, y, t)
+        d.extend_pen(x, y, t, pressure)
     }
 }
 
@@ -163,8 +180,9 @@ pub fn InkDoc.pointer_up(mut d: InkDoc) {
 }
 
 /// Appends a point to the active pen stroke if the pointer moved at least
-/// `POINT_MIN_DISTANCE`; computes the width from the time since the previous accepted point.
-fn InkDoc.extend_pen(mut d: InkDoc, x: f32, y: f32, t: u64) {
+/// `POINT_MIN_DISTANCE`. Pen pressure drives width when present; otherwise width follows the
+/// time since the previous accepted point (mouse speed simulation).
+fn InkDoc.extend_pen(mut d: InkDoc, x: f32, y: f32, t: u64, pressure: Option<f32>) {
     let dx = x - d.last_x
     let dy = y - d.last_y
     let dist = std.f32.sqrt(dx * dx + dy * dy)
@@ -175,7 +193,7 @@ fn InkDoc.extend_pen(mut d: InkDoc, x: f32, y: f32, t: u64) {
     let dt_ns = if t > d.last_t { t - d.last_t } else { 0u64 }
     let dt_ms = dt_ns.to_f32() / 1000000.0
     let speed: f32 = if dt_ms > 0.0 { dist / dt_ms } else { 0.0 }
-    let w = width_for_speed(speed)
+    let w = if pressure is .Some(p) { width_for_pressure(p) } else { width_for_speed(speed) }
     let n = d.strokes.len()
     if n > 0u64 {
         d.strokes[n - 1u64].pts.push(Ink { x, y, w })

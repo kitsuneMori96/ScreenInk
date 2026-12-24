@@ -1,0 +1,39 @@
+namespace screenink
+
+// Platform adapter: Win32 pen pressure via the `win/pen_win.c` shim. The shim translates pen
+// pointer input into mouse messages for `ui` and stores timestamped pressure samples; this file
+// owns the FFI boundary and normalizes raw Win32 pressure (0..1024) for the domain layer.
+
+extern service PenWin {
+    fn attach(host: u64) -> i32 = "screenink_pen_attach"
+    fn detach() = "screenink_pen_detach"
+    fn pressure_at(t_ns: u64) -> i32 = "screenink_pen_pressure_at"
+}
+
+/// Converts the raw shim result into normalized pressure `0.0..=1.0`. Negative values mean
+/// "no pressure pen for this sample" (mouse input, hover, or a digitizer without pressure).
+pub fn normalize_pressure(raw: i32) -> Option<f32> {
+    if raw < 0i32 {
+        return .None
+    }
+    let clamped = if raw > PEN_PRESSURE_RAW_MAX { PEN_PRESSURE_RAW_MAX } else { raw }
+    .Some(clamped.to_f32() / PEN_PRESSURE_RAW_MAX.to_f32())
+}
+
+/// Installs the pressure subclass on the overlay window that belongs to `host` (the opaque
+/// token from `Runner.window_handle`). Failure is non-fatal: mouse speed simulation stays
+/// active when pressure is unavailable. Call again after the overlay window is recreated.
+pub fn attach_pen(host: u64) needs { PenWin } {
+    // The shim resolves the host token to the native HWND; 0 only means "no window yet".
+    let _ = PenWin.attach(host)
+}
+
+/// Restores the overlay window procedure and clears buffered pressure samples.
+pub fn detach_pen() needs { PenWin } {
+    PenWin.detach()
+}
+
+/// Pressure attached to the translated pen message with timestamp `t_ns`, if any.
+pub fn pressure_at(t_ns: u64) -> Option<f32> needs { PenWin } {
+    normalize_pressure(PenWin.pressure_at(t_ns))
+}

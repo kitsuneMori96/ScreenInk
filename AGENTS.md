@@ -20,8 +20,10 @@ Start here: `README.md`（功能/操作/限制）、`CONTRIBUTING.md`（约定/�
 - `input.blood`：`ui.InputEvent` → `Msg`
 - `view.blood`：画布、快捷键、工具栏
 - `overlay.blood`：`OverlayHud` 窗口规格、全局热键注册（`needs { ui.WindowHost }`）
+- `pen.blood`：Win32 压感 FFI 封装（`extern service PenWin`：`attach/detach/pressure_at`）、压感挂接与归一化
+- `win/pen_win.c`：覆盖层窗口子类化垫片；`WM_POINTER` 笔输入合成鼠标消息、压力样本环形缓冲（128 项，2ms 容差，命中即消费）、吞掉 `PT_TOUCH`；依赖 `ui` 的 C 符号 `ui_win_hwnd_for_host`/`blood_ui_now_ns`，由 `package.blood` 根包 `ffi` 编译并链接 `user32`
 - `config.blood`：所有可调常量；`palette.blood`：`INK_*` 与 `ink_color`
-- `ink_tests.blood` / `palette_tests.blood` / `app_tests.blood`：纯逻辑单测
+- `ink_tests.blood` / `palette_tests.blood` / `app_tests.blood` / `pen_tests.blood`：纯逻辑单测（同命名空间，各文件容差辅助函数不能重名：`approx`/`approx_app`/`approx_pen`）
 
 ## 改动规则
 
@@ -43,3 +45,5 @@ Start here: `README.md`（功能/操作/限制）、`CONTRIBUTING.md`（约定/�
 - `blood lint` 不加参数会附带大量依赖包的提示；只 lint 本仓库文件：`blood lint *.blood`（脚本已如此处理）。
 - `blood build` 默认 release 会去掉 `dbg`，调试用 `--dev` 或 `blood run`。
 - Blood 文档示例有时落后于编译器（例如 `ui.app.run` 的 `on` 签名），以 `blood check` 提示和 `.blood/pkgs/` 里的实际源码为准。
+- 压感 `extern service PenWin` 的调用方需要 `needs { PenWin }` 或在 `main` 里 `provide { PenWin } { ... }`；`Runner.window_handle` 返回的是不透明宿主令牌，不是 HWND，垫片内部用 `ui_win_hwnd_for_host` 解析。改 `win/pen_win.c` 时不要引入 `bool` 以外的 C23 特性假设（独立用旧版 cl 调试时需手动补 `<stdbool.h>`）；真实 `pen_debug.log` 之类的临时日志绝不能提交。
+- 压感端到端验证不要靠真实数位板：用 `CreateSyntheticPointerDevice(PT_PEN/PT_TOUCH, 1, POINTER_FEEDBACK_NONE)` + `InjectSyntheticPointerInput` 注入合成笔/触摸（探针放系统临时目录）。注意 `WM_POINTERUP` 的 `pressure` 是残留值，必须看 `penMask & PEN_MASK_PRESSURE`；合成坐标受调用进程 DPI 虚拟化影响，屏幕截图里的坐标不一定等于注入坐标。

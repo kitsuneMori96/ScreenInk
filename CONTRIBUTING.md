@@ -41,7 +41,7 @@ pwsh -NoProfile -File scripts/build.ps1 -Task build -Dev   # -O0 且保留 dbg �
 ### 分层与依赖方向
 
 1. `config.blood`、`palette.blood`、`ink.blood`：纯数据与规则。`ink.blood` 不接触窗口宿主、输入事件或画布；`palette.blood` 只做 id → `ui.Color`。
-2. `render.blood`、`input.blood`、`overlay.blood`、`view.blood`：适配层。只做格式转换与平台调用，不写领域规则。
+2. `render.blood`、`input.blood`、`overlay.blood`、`pen.blood`、`view.blood`、`win/pen_win.c`：适配层。只做格式转换与平台调用，不写领域规则。`pen.blood` 是 Win32 压感 FFI 边界，`win/pen_win.c` 只负责子类化生命周期、`WM_POINTER` 转换与时间戳压力样本；笔宽曲线等规则留在 `ink.blood`。
 3. `app.blood`：`Msg`、`App` 和唯一的纯状态迁移函数 `App.handle`。
 4. `main.blood`：组合根与 `ui.app.Runner` 主循环，不承载业务规则。
 
@@ -61,16 +61,17 @@ pwsh -NoProfile -File scripts/build.ps1 -Task build -Dev   # -O0 且保留 dbg �
 
 ### 错误与失败
 
-- Blood 的 `Vec.pop` / `Vec.remove` 等会 `fails`，必须显式处理；不允许用 `let _ =` 静默吞掉可能失败的结果（热键注册这类已明确记录为可忽略的除外，需写注释说明原因）。
+- Blood 的 `Vec.pop` / `Vec.remove` 等会 `fails`，必须显式处理；不允许用 `let _ =` 静默吞掉可能失败的结果（热键注册、`attach_pen` 的窗口尚未就绪这类已明确记录为可忽略的除外，需写注释说明原因）。
+- `package.blood` 的 `ffi.windows.c_sources` 是仓库内唯一的 C 入口；`win/pen_win.c` 依赖 `ui` 私有 C 符号 `ui_win_hwnd_for_host` 与 `blood_ui_now_ns`，升级 `ui` 或工具链时要做压感回归（见 `docs/ARCHITECTURE.md`）。
 - 宿主时间戳等外部输入不可信：使用前做边界处理（参考 `extend_pen` 的反向时间戳处理），并写测试固定行为。
 
 ### 测试
 
 - 纯逻辑（领域运算、状态迁移、调色板）都要有单元测试，放在对应 `*_tests.blood`；测试不得打开窗口或依赖系统状态。
 - 测试名用英文小写行为描述（如 `undo removes one stroke at a time and ends the gesture`），一个测试只验证一类行为。
-- 浮点比较用容差（参考 `ink_tests.blood` 的 `approx`），不要直接 `==` 字面量。
+- 浮点比较用容差（`ink_tests.blood` 的 `approx`；其他测试文件的辅助函数因同命名空间不重名，分别叫 `approx_app`、`approx_pen`），不要直接 `==` 字面量。
 - 修 bug 先写能复现的失败测试，再修到通过。
-- 涉及窗口、热键、透明穿透的改动无法自动测时，在提交信息或 PR 中贴出实机验证步骤与结果（窗口样式、截图路径等）。
+- 涉及窗口、热键、透明穿透、压感的改动无法自动测时，在提交信息或 PR 中贴出实机验证步骤与结果（窗口样式、探针场景、截图路径等）。压感可用 `CreateSyntheticPointerDevice(PT_PEN, ...)` + `InjectSyntheticPointerInput` 注入合成笔做端到端探针，不需要真实数位板；触摸误触场景可用同法注入 `PT_TOUCH`。
 
 ### 文档同步
 
@@ -83,6 +84,6 @@ pwsh -NoProfile -File scripts/build.ps1 -Task build -Dev   # -O0 且保留 dbg �
 
 - [ ] `pwsh -NoProfile -File scripts/build.ps1` 全绿（check / test / lint / build）
 - [ ] 新行为有对应测试，修 bug 有回归测试
-- [ ] 没有把 `.blood/`、`*.exe`、日志或截图加入暂存区
+- [ ] 没有把 `.blood/`、`*.exe`、`*.pdb`、日志、截图或临时探针加入暂存区
 - [ ] 用户可见变化已同步 README / CHANGELOG / 架构文档（如适用）
 - [ ] 提交信息符合中文 Conventional Commits，改动范围单一

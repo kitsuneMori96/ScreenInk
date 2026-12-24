@@ -4,8 +4,9 @@ namespace screenink
 @derive(Copy, Eq, Show)
 pub struct Win {}
 
-/// Every user-visible action. Pointer messages carry logical canvas coordinates and the host
-/// timestamp in nanoseconds; everything else is a direct command from a key or toolbar button.
+/// Every user-visible action. Pointer messages carry logical canvas coordinates, the host
+/// timestamp in nanoseconds and normalized stylus pressure (`Some(0.0..=1.0)`) when a pressure
+/// pen produced the event; everything else is a direct command from a key or toolbar button.
 @derive(Copy, Eq, Show)
 pub enum Msg {
     ToggleMode
@@ -14,8 +15,8 @@ pub enum Msg {
     Pen
     Eraser
     Color { ink: u8 }
-    Down { x: f32, y: f32, t: u64 }
-    Move { x: f32, y: f32, t: u64 }
+    Down { x: f32, y: f32, t: u64, pressure: Option<f32> }
+    Move { x: f32, y: f32, t: u64, pressure: Option<f32> }
     Up
 }
 
@@ -50,8 +51,8 @@ pub fn App.handle(mut a: App, move msg: Msg) {
         .Pen => a.doc.set_tool(.Pen),
         .Eraser => a.doc.set_tool(.Eraser),
         .Color { ink } => a.doc.select_color(ink),
-        .Down { x, y, t } => a.doc.pointer_down(x, y, t),
-        .Move { x, y, t } => a.doc.pointer_move(x, y, t),
+        .Down { x, y, t, pressure } => a.doc.pointer_down(x, y, t, pressure),
+        .Move { x, y, t, pressure } => a.doc.pointer_move(x, y, t, pressure),
         .Up => a.doc.pointer_up()
     }
 }

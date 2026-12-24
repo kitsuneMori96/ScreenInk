@@ -29,7 +29,7 @@
 ```
 
 - **领域层**：`config.blood`（常量）、`palette.blood`（颜色 id ↔ `ui.Color`）、`ink.blood`（`InkDoc` 与全部墨迹规则）。`ink.blood` 不引用 `Msg`、`ui.WindowHost`、`ui.InputEvent` 或画布。
-- **适配层**：`render.blood` 把 `InkDoc` 画到 `ui.canvas.Ctx`；`input.blood` 把 `ui.InputEvent` 变成 `Msg`；`overlay.blood` 描述 `OverlayHud` 窗口并注册全局热键；`view.blood` 投影 `App` 并绑定窗口内快捷键/工具栏。适配层不写领域规则。
+- **适配层**：`render.blood` 把 `InkDoc` 画到 `ui.canvas.Ctx`；`input.blood` 把 `ui.InputEvent` 变成 `Msg`（并经 `pen.blood` 按时间戳附加笔压）；`overlay.blood` 描述 `OverlayHud` 窗口并注册全局热键；`view.blood` 投影 `App` 并绑定窗口内快捷键/工具栏。`pen.blood` + `win/pen_win.c` 是 Win32 压感垫片：子类化覆盖层窗口、把笔 `WM_POINTER` 转成 `ui` 认识的鼠标消息并记录带时间戳的压力样本。适配层不写领域规则。
 - **状态层**：`app.blood` 定义 `Win`、`Msg`、`App`，以及唯一的状态迁移函数 `App.handle`。它是纯函数（除写入传入的 `App` 外无副作用），因此快捷键/工具栏/指针事件的语义都能在 `app_tests.blood` 里固定下来。
 - **组合根**：`main.blood` 是唯一接触 `ui.app.Runner` 的地方，负责主线程序列、窗口重建、热键重注册和绘制/消息分发。
 
@@ -43,8 +43,9 @@
 - `tool`、`ink`：当前工具与颜色。`select_color` 会把工具切回画笔。
 - `drawing`、`last_x/last_y/last_t`：当前指针手势状态。
 - 不变量：
-  - `pointer_down` 在画笔模式下总是压入一条新笔迹（即使后续没有移动，也会留下一个点；单点笔迹不渲染线段）。
+  - `pointer_down` 在画笔模式下总是压入一条新笔迹（即使后续没有移动，也会留下一个点；单点笔迹不渲染线段）。起点笔宽：有压力时为 `width_for_pressure(p)`，否则为 `PEN_WIDTH_START`。
   - `pointer_move` 仅在 `drawing` 为真时生效；运笔距离小于 `POINT_MIN_DISTANCE` 忽略；时间差为 0 或反向时速度按 0 处理。
+  - 笔宽来源：点的 `pressure` 为 `Some(p)` 时用 `width_for_pressure(p)`（线性映射并 clamp 到 `PEN_WIDTH_MIN..=PEN_WIDTH_MAX`，与速度无关）；为 `None`（鼠标、无压感设备、悬停/抬笔）时回退 `width_for_speed(speed)`。压力样本与鼠标事件是严格一一配对的，不会把旧笔压回落到后续真实鼠标事件上。
   - `undo` 删除最新一条笔迹并结束手势；空文档上是 no-op。
   - `erase_at` 删除任何含“距指针不超过 `ERASER_RADIUS` 的已记录点”的笔迹，按整笔删除，不分裂线段。
   - `choose_stride` 返回使全文档线段数不超过 `FRAME_SEGMENT_BUDGET` 的最小步长。
@@ -67,7 +68,7 @@
                                                       view.draw(App) ── render.paint_doc(InkDoc)
 ```
 
-`Msg` 变体：`ToggleMode`、`Clear`、`Undo`、`Pen`、`Eraser`、`Color { ink }`、`Down { x, y, t }`、`Move { x, y, t }`、`Up`。除 `ToggleMode`、`Undo`、`Clear` 带来的手势终止外，没有隐藏的状态修改路径。
+`Msg` 变体：`ToggleMode`、`Clear`、`Undo`、`Pen`、`Eraser`、`Color { ink }`、`Down { x, y, t, pressure }`、`Move { x, y, t, pressure }`、`Up`，其中 `pressure: Option<f32>` 是归一化笔压（`0.0..=1.0`）。除 `ToggleMode`、`Undo`、`Clear` 带来的手势终止外，没有隐藏的状态修改路径。
 
 ## 主循环与模式切换
 
@@ -75,7 +76,7 @@
 
 1. 每轮先看是否满足重建条件：`opened && app.applied != app.interactive`。满足则清空窗口声明并 `reconcile_windows()`，把 `applied` 更新为目标模式、`hot_handle` 清零，进入下一轮重建。
 2. 否则声明 `OverlayHud` 窗口（标题 `WINDOW_TITLE`，尺寸 `SCREEN_W × SCREEN_H`，`origin = (0, 0)`，`ignores_mouse = !interactive`）并 `reconcile_windows()`。
-3. 取窗口句柄；若句柄非 0 且与 `app.hot_handle` 不同（首轮或重建后），调用 `register_hotkeys(h)` 并记录。
+3. 取窗口宿主令牌；若非 0 且与 `app.hot_handle` 不同（首轮或重建后），调用 `register_hotkeys(h)` 与 `attach_pen(h)` 并记录。`attach_pen` 把压感垫片子类化到新窗口；进程退出时 `defer detach_pen()` 恢复原窗口过程。
 4. 首轮确认窗口打开成功（失败返回 2），记录 `app.applied`。
 5. `begin_pre_shell` 后循环消费 pump：`.Draw` 调用 `view.draw`，`.On` 调用 `App.handle`，`.Done` 推进路由/退出检查。
 
@@ -91,28 +92,34 @@
 
 ## 输入与笔宽
 
-- `canvas_reply` 只把左键 `Down`、`Move`、`Up`/`Cancel` 转成消息，其余输入 `Pass`。
-- `ui.InputEvent` 没有压力或设备类型字段。当前 `Ink.w` 由 `width_for_speed(speed)` 填充：`speed = 距离(px) / 时间(ms)`，宽 = `clamp(PEN_WIDTH_BASE - speed * PEN_SPEED_FALLOFF, PEN_WIDTH_MIN, PEN_WIDTH_MAX)`。
-- `Ink.w` 从一开始就按“每点笔宽”存储（不是速度值），渲染只消费 `w`。接入真实压感时只需改变 `extend_pen` 中 `w` 的来源，模型、渲染和测试的其余部分不需要动。
+- `canvas_reply` 只把左键 `Down`、`Move`、`Up`/`Cancel` 转成消息，其余输入 `Pass`。`Down`/`Move` 会调用 `pressure_at(e.time_ns)` 附加笔压；`Up`/`Cancel` 不需要压力。
+- `ui.InputEvent` 没有压力或设备类型字段，但带有宿主单调时钟时间戳 `time_ns`。笔压来自 `win/pen_win.c`：
+  - 垫片通过 `SetWindowLongPtrW(GWLP_WNDPROC)` 子类化覆盖层窗口（窗口句柄由 `ui_win_hwnd_for_host(host)` 从 `Runner.window_handle` 的宿主令牌解析），拦截 `WM_POINTERDOWN/UPDATE/UP`，其余消息透传给原窗口过程；`WM_NCDESTROY` 时清空状态。
+  - 对 `PT_PEN`：只有 `POINTER_FLAG_INCONTACT | POINTER_FLAG_FIRSTBUTTON` 视为落笔；`GetPointerPenInfo` 返回 `penMask & PEN_MASK_PRESSURE` 时才记录压力（原始 `0..=1024`，`UP` 消息压力字段是残留值，不能直接读），然后用 `SendMessageW` 同步合成 `WM_LBUTTONDOWN` / `WM_MOUSEMOVE(MK_LBUTTON)` / `WM_LBUTTONUP`，坐标用 `ScreenToClient` 转成客户区坐标。悬停只合成无按键的 `WM_MOUSEMOVE` 且记录 `-1`。
+  - 对 `PT_TOUCH`：吞掉消息，防止 Win32 把触摸提升为鼠标输入（手掌误触）；其他指针类型透传。
+  - 每个合成事件前先把压力写入 128 项环形缓冲，时间戳用 `ui` 的 `blood_ui_now_ns()`（与 `InputEvent.time_ns` 同一时钟）。`pressure_at(t_ns)` 找时间差最小的样本，超过 2ms 则视为无压（`-1`）；命中的非负样本被消费一次，因此其后的真实鼠标事件不会复用旧笔压。`pen.blood` 把原始值归一化到 `0.0..=1.0`，负值变成 `None`。
+- 鼠标（无压力样本）继续用速度曲线：`width_for_speed(speed)`，`speed = 距离(px) / 时间(ms)`，宽 = `clamp(PEN_WIDTH_BASE - speed * PEN_SPEED_FALLOFF, PEN_WIDTH_MIN, PEN_WIDTH_MAX)`。数位板有压力时用 `width_for_pressure(p)`，忽略速度。
+- `Ink.w` 按“每点笔宽”存储（不是速度或压力值），渲染只消费 `w`。
 
 ## 平台适配事实（Blood 0.0.22，Windows 实测）
 
 - **OverlayHud 窗口样式**：书写模式实测 `ex = 0x08200088`（`WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP`）；穿透模式实测 `ex = 0x082800A8`，额外带 `WS_EX_LAYERED (0x80000)` 与 `WS_EX_TRANSPARENT (0x20)`。`WindowFromPoint` 在穿透模式下命中底层窗口，书写模式下命中覆盖层。
 - **透明性**：非 DComp/HWND 模式会清成不透明深色；OverlayHud+DComp 路径以 alpha=0 清屏，穿透模式下底层画面正常可见。（书写模式下存在轻微泛白面纱，见路线图。）
 - **全局热键**：`ui.WindowHost.register_hotkey(hwnd, id, key_code, mods)` 在 Windows 上转调 `RegisterHotKey`，`mods` 位来自 `ui.engine.mac_mod_bits(ui.Mods { ... })`（`cmd`→Ctrl、`shift`→Shift、`opt`→Alt、`ctrl`→Win，名字沿用 macOS 习惯，容易误读）。事件以 `EV_HOTKEY` 进入窗口，表现为 `KeyIn.Hotkey { id }`，在 `view.bind_keys` 中用空 `Mods` 绑定。`id = 3, VK 0x45`（`Ctrl+Shift+E`）注册成功；`id = 2, VK 0x43`（`Ctrl+Shift+C`）返回 0（被占用）。
-- **输入事件**：`ui.InputEvent` 提供 `kind`、`x`、`y`、`rect`、`mods`、`time_ns`；`Down` 只区分左/右/中键，没有压力、倾斜、设备类型或笔按键。
+- **输入事件**：`ui.InputEvent` 提供 `kind`、`x`、`y`、`rect`、`mods`、`time_ns`；`Down` 只区分左/右/中键，没有压力、倾斜、设备类型或笔按键。`time_ns` 与 `blood_ui_now_ns()` 同源（`QueryPerformanceCounter`）。
 - **窗口内按键**：`KeyIn.Char { ch }` 使用小写码点，`Ctrl+Z` 表示为 `ch = 122` 加 `Mods { ctrl: true }`。
+- **WM_POINTER 合成输入实测**：`CreateSyntheticPointerDevice(PT_PEN, ...)` + `InjectSyntheticPointerInput` 注入的笔事件会到达覆盖层：`WM_POINTERUPDATE`（悬停）→ `WM_POINTERDOWN` → `WM_POINTERUPDATE`（移动）→ `WM_POINTERUP`。`GetPointerPenInfo` 正确返回 `penMask` 与 `pressure`（`0..=1024` 相对值）；`WM_POINTERUP` 的 `penMask` 不含压力位但 `pressure` 字段残留上一帧值，必须用 `penMask & PEN_MASK_PRESSURE` 判断。注入坐标经过调用进程的 DPI 虚拟化（DPI-unaware 进程设定 (100,100) 实际落在 (80,80) 物理像素），而 `ui` 的 `InputEvent.x/y` 是逻辑坐标，分发给窗口的鼠标坐标由 Win32 统一换算，因此垫片使用客户区坐标即可与 `ui` 对齐。
+- **端到端探针**：同一进程中合成笔注入三条不同压力的水平线，截图测得线宽约 4px（低压力）/ 4→12px（压力渐变）/ 12px（高压力），触摸场景无墨迹；鼠标对照线宽约 8px，说明速度回退未被笔压样本污染。
 
 ## 扩展点
 
-### 接入真实数位板压感（P0）
+### 压感进一步能力
 
-两条路线，二选一或组合：
+当前的压感垫片只处理主笔尖：笔尾橡皮、侧键、倾斜/旋转（`POINTER_PEN_INFO` 的 `penMask` 相应位）、压力曲线可配置、压感灵敏度都还没做。扩展时：
 
-1. **自建 Win32 指针消息通道**：用 Blood FFI 声明 `GetPointerInfo`/`GetPointerType` 等，在覆盖层窗口过程里处理 `WM_POINTERDOWN/UPDATE/UP`，把 `pressure`（0..1024，归一化到 `PEN_WIDTH_MIN..=PEN_WIDTH_MAX`）和 `pointerType` 送进 `Msg` 或独立驱动。注意 `ui` 的 `Runner` 拥有窗口过程，外包一层需要 `ui` 暴露子类化钩子或改用独立窗口。
-2. **扩展/替换 `ui` 包**：在 `shell_win.c` / `ui_host_abi.h` 增加压力字段并让 `InputEvent` 透传。包源码在 `.blood/pkgs/` 缓存中可按文档修改验证，但升级依赖会被覆盖；长期方案是 vendor 或在 `package.blood` 指向 fork 的 `.Git` 依赖。
-
-无论哪条路线，领域侧只需要让 `extend_pen` 用真实压力（或压力+速度混合）计算 `w`，并保留速度回退给鼠标输入。
+- 新指针语义（例如笔尾擦除）先在 `win/pen_win.c` 里识别并合成对应鼠标消息，再由 `input.blood`/`Msg` 决定语义；领域规则仍留在 `ink.blood`（例如 `erase_at`）。
+- 压力到笔宽的曲线在 `ink.blood` 的 `width_for_pressure`；若要做可配置曲线，常量放 `config.blood` 并补 `ink_tests.blood`。
+- 触屏/手写笔的精准触摸（`PT_PEN` 以外的笔类，如 `PT_PEN` 兼容设备）或 `WM_POINTER` 捕获（`SetPointerCapture`）目前未使用；需要时注意窗口重建后重新 `attach_pen`，并处理 `WM_NCDESTROY`。
 
 ### 改进模式切换（P1）
 
@@ -131,3 +138,4 @@
 - **2026-12-24 笔宽字段前置**：`Ink.w` 按每点笔宽存储，压感接入时只替换填充源。
 - **2026-12-24 调色板以 id 存储**：`Stroke.ink` 是 `u8`，`ui.Color` 只出现在渲染/视图/测试边界；界面按钮与测试统一引用 `INK_*` 常量。
 - **2026-12-24 全局笔迹预算**：`choose_stride` 对整份文档取统一最小步长，取代“只画最后 230 笔”的截断策略，保证任何情况下都不超出画布 256 段上限。
+- **2026-12-25 压感走根包 FFI 垫片而不 fork `ui`**：`package.blood` 的 `ffi.windows` 直接编译 `win/pen_win.c` 并链接 `user32`；垫片子类化覆盖层窗口，把 `WM_POINTER` 笔输入同步合成为 `ui` 已有的鼠标消息，并用环形缓冲 + `time_ns`（容差 2ms、样本消费一次）把压力配对回 `InputEvent`。这样不改 `.blood/pkgs/`、不依赖 `ui` 升级，鼠标速度回退与领域模型保持原样。代价是依赖 `ui` 私有 C 符号 `ui_win_hwnd_for_host` 与 `blood_ui_now_ns`（已由 `package.blood` 固定工具链版本约束，升级 `ui` 时需回归验证）。触摸消息被吞掉，避免 Windows 把手指/手掌提升为鼠标导致误画。

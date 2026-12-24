@@ -8,13 +8,13 @@ priv fn approx(got: f32, want: f32) -> bool {
     d < 0.0001 && d > -0.0001
 }
 
-/// Draws a straight polyline with `n` accepted points starting at `(x, y)` and releases it.
+/// Draws a straight mouse polyline with `n` accepted points starting at `(x, y)` and releases it.
 priv fn add_polyline(mut d: InkDoc, x: f32, y: f32, n: u64) {
-    d.pointer_down(x, y, 0u64)
+    d.pointer_down(x, y, 0u64, .None)
     let i: u64 = 1u64
     while i < n {
         // 2 px steps are above POINT_MIN_DISTANCE; 1 ms apart keeps width deterministic.
-        d.pointer_move(x + i.to_f32() * 2.0, y, i * 1000000u64)
+        d.pointer_move(x + i.to_f32() * 2.0, y, i * 1000000u64, .None)
         i += 1u64
     }
     d.pointer_up()
@@ -26,6 +26,18 @@ test "width follows speed and clamps to bounds" {
     assert width_for_speed(0.5) < width_for_speed(0.1)
     assert width_for_speed(1000.0) == PEN_WIDTH_MIN
     assert width_for_speed(-1000.0) == PEN_WIDTH_MAX
+}
+
+test "width follows normalized pressure and clamps to bounds" {
+    assert approx(width_for_pressure(0.0), PEN_WIDTH_MIN)
+    assert approx(width_for_pressure(1.0), PEN_WIDTH_MAX)
+    assert approx(width_for_pressure(0.5), (PEN_WIDTH_MIN + PEN_WIDTH_MAX) * 0.5)
+    // Out-of-range pressure is clamped instead of producing an extreme width.
+    assert approx(width_for_pressure(-0.5), PEN_WIDTH_MIN)
+    assert approx(width_for_pressure(2.0), PEN_WIDTH_MAX)
+    // Monotonic: more pressure never makes the stroke thinner.
+    assert width_for_pressure(0.2) < width_for_pressure(0.6)
+    assert width_for_pressure(0.6) < width_for_pressure(0.9)
 }
 
 test "new document starts empty with the pen and red selected" {
@@ -41,7 +53,7 @@ test "pointer down starts a pen stroke with the selected ink" {
     let d = InkDoc.new()
     d.select_color(INK_CYAN)
     assert d.ink() == INK_CYAN
-    d.pointer_down(10.0, 20.0, 1000u64)
+    d.pointer_down(10.0, 20.0, 1000u64, .None)
     assert d.is_drawing()
     assert d.stroke_count() == 1u64
     let st = d.strokes[0]
@@ -54,15 +66,39 @@ test "pointer down starts a pen stroke with the selected ink" {
     assert !d.is_drawing()
 }
 
+test "pressure pen drives width from contact and ignores pointer speed" {
+    let d = InkDoc.new()
+    d.pointer_down(0.0, 0.0, 0u64, .Some(0.25))
+    assert d.strokes[0].pts.len() == 1u64
+    assert approx(d.strokes[0].pts[0].w, width_for_pressure(0.25))
+
+    // 10 px in 1 ms would hit the minimum width for a mouse, but pen pressure wins.
+    d.pointer_move(10.0, 0.0, 1000000u64, .Some(0.75))
+    assert d.strokes[0].pts.len() == 2u64
+    assert approx(d.strokes[0].pts[1].w, width_for_pressure(0.75))
+
+    // Zero pressure is valid and yields the thinnest stroke.
+    d.pointer_move(12.0, 0.0, 2000000u64, .Some(0.0))
+    assert d.strokes[0].pts.len() == 3u64
+    assert approx(d.strokes[0].pts[2].w, PEN_WIDTH_MIN)
+
+    // A sample without pressure (mouse, or a digitizer without pressure support) falls back to
+    // speed: 2 px in 1 ms -> base - 2 * falloff.
+    d.pointer_move(14.0, 0.0, 3000000u64, .None)
+    assert d.strokes[0].pts.len() == 4u64
+    assert approx(d.strokes[0].pts[3].w, width_for_speed(2.0))
+    d.pointer_up()
+}
+
 test "fast pointer moves produce a thinner stroke than slow ones" {
     let d = InkDoc.new()
-    d.pointer_down(0.0, 0.0, 0u64)
+    d.pointer_down(0.0, 0.0, 0u64, .None)
     // 10 px in 1 ms: clamped to the minimum width.
-    d.pointer_move(10.0, 0.0, 1000000u64)
+    d.pointer_move(10.0, 0.0, 1000000u64, .None)
     assert d.strokes[0].pts.len() == 2u64
     assert d.strokes[0].pts[1].w == PEN_WIDTH_MIN
     // 2 px in 100 ms (0.02 px/ms): still wide, reduced by the falloff constant.
-    d.pointer_move(12.0, 0.0, 101000000u64)
+    d.pointer_move(12.0, 0.0, 101000000u64, .None)
     assert d.strokes[0].pts.len() == 3u64
     assert approx(d.strokes[0].pts[2].w, PEN_WIDTH_BASE - 0.02 * PEN_SPEED_FALLOFF)
     assert d.strokes[0].pts[2].x == 12.0
@@ -71,20 +107,20 @@ test "fast pointer moves produce a thinner stroke than slow ones" {
 
 test "moves without a press, tiny moves and backward timestamps are handled safely" {
     let d = InkDoc.new()
-    // Not drawing yet: move must not create a stroke.
-    d.pointer_move(5.0, 5.0, 100u64)
+    // Not drawing yet: move must not create a stroke, even with pen pressure.
+    d.pointer_move(5.0, 5.0, 100u64, .Some(0.8))
     assert d.stroke_count() == 0u64
     assert !d.is_drawing()
 
-    d.pointer_down(0.0, 0.0, 1000u64)
+    d.pointer_down(0.0, 0.0, 1000u64, .None)
     // Below POINT_MIN_DISTANCE: ignored.
-    d.pointer_move(0.5, 0.0, 2000u64)
+    d.pointer_move(0.5, 0.0, 2000u64, .None)
     assert d.strokes[0].pts.len() == 1u64
     // Timestamp earlier than the press: treated as zero elapsed time, so speed 0 -> base width.
-    d.pointer_move(5.0, 0.0, 500u64)
+    d.pointer_move(5.0, 0.0, 500u64, .None)
     assert d.strokes[0].pts.len() == 2u64
     assert approx(d.strokes[0].pts[1].w, PEN_WIDTH_BASE)
-    d.pointer_move(10.0, 0.0, 1500u64)
+    d.pointer_move(10.0, 0.0, 1500u64, .None)
     assert d.strokes[0].pts.len() == 3u64
 }
 
@@ -100,18 +136,18 @@ test "eraser removes nearby strokes and never adds ink" {
     assert tool is .Eraser
 
     // Eraser press within ERASER_RADIUS of B's first point removes all of B, keeps A (red).
-    d.pointer_down(100.0, 112.0, 0u64)
+    d.pointer_down(100.0, 112.0, 0u64, .Some(0.9))
     assert d.is_drawing()
     assert d.stroke_count() == 1u64
     assert d.strokes[0].ink == INK_RED
 
     // Dragging the eraser near A's first point removes A as well.
-    d.pointer_move(2.0, 5.0, 1000000u64)
+    d.pointer_move(2.0, 5.0, 1000000u64, .Some(0.9))
     assert d.stroke_count() == 0u64
     d.pointer_up()
 
     // Pressing the eraser on empty canvas does not create a stroke.
-    d.pointer_down(50.0, 50.0, 0u64)
+    d.pointer_down(50.0, 50.0, 0u64, .None)
     d.pointer_up()
     assert d.stroke_count() == 0u64
 }
@@ -123,7 +159,7 @@ test "undo removes one stroke at a time and ends the gesture" {
     assert d.stroke_count() == 2u64
 
     // A gesture in progress is already the newest stroke; undo removes it and stops drawing.
-    d.pointer_down(40.0, 0.0, 0u64)
+    d.pointer_down(40.0, 0.0, 0u64, .None)
     assert d.stroke_count() == 3u64
     assert d.is_drawing()
     d.undo()
@@ -143,7 +179,7 @@ test "clear removes every stroke and ends the gesture" {
     let d = InkDoc.new()
     add_polyline(mut d, 0.0, 0.0, 2u64)
     add_polyline(mut d, 20.0, 0.0, 2u64)
-    d.pointer_down(40.0, 0.0, 0u64)
+    d.pointer_down(40.0, 0.0, 0u64, .None)
     assert d.is_drawing()
     d.clear()
     assert d.stroke_count() == 0u64
@@ -158,7 +194,7 @@ test "selecting a color switches back to the pen and applies to new strokes" {
     let tool = d.tool()
     assert tool is .Pen
     assert d.ink() == INK_WHITE
-    d.pointer_down(0.0, 0.0, 0u64)
+    d.pointer_down(0.0, 0.0, 0u64, .None)
     assert d.strokes[0].ink == INK_WHITE
 }
 

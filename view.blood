@@ -1,9 +1,10 @@
 namespace screenink
 
-// View layer: pure projection of `App` into the retained UI tree. No state is mutated here.
+// View layer: projection of `App` into the retained UI tree. No application state is mutated
+// here; input handlers only translate events into `Msg` (which may read pen pressure).
 
 /// Top-level view: full-screen ink canvas, in-window shortcuts, and the toolbar while drawing.
-pub fn draw(app: App, mut v: ui.View<Msg>) {
+pub fn draw(app: App, mut v: ui.View<Msg>) needs { PenWin } {
     v.stack("root", ui.Box { w: .Fixed(SCREEN_W), h: .Fixed(SCREEN_H) }, |mut v| {
         v.canvas("ink", ui.Size { w: SCREEN_W, h: SCREEN_H }, |mut c, _| {
             paint_doc(app.doc, mut c)

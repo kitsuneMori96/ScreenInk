@@ -1,0 +1,28 @@
+namespace screenink
+
+// Raw Win32 pressure normalization tests. The FFI call itself needs a live overlay window and a
+// pen, but the conversion boundary is pure and can be pinned here.
+
+priv fn approx_pen(got: f32, want: f32) -> bool {
+    let d = got - want
+    d < 0.0001 && d > -0.0001
+}
+
+test "negative raw pressure means no pressure sample" {
+    let missing = normalize_pressure(-1i32)
+    assert missing is .None
+}
+
+test "raw Win32 pressure normalizes to zero..one" {
+    let zero = normalize_pressure(0i32)
+    assert zero is .Some(z) && approx_pen(z, 0.0)
+    let half = normalize_pressure(512i32)
+    assert half is .Some(h) && approx_pen(h, 0.5)
+    let full = normalize_pressure(1024i32)
+    assert full is .Some(f) && approx_pen(f, 1.0)
+}
+
+test "raw pressure above the Win32 maximum is clamped" {
+    let over = normalize_pressure(4096i32)
+    assert over is .Some(v) && approx_pen(v, 1.0)
+}

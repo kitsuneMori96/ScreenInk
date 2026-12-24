@@ -5,8 +5,13 @@ namespace screenink
 // a window.
 
 priv fn add_dot(mut a: App, x: f32, y: f32) {
-    a.handle(.Down { x, y, t: 0u64 })
+    a.handle(.Down { x, y, t: 0u64, pressure: .None })
     a.handle(.Up)
+}
+
+priv fn approx_app(got: f32, want: f32) -> bool {
+    let d = got - want
+    d < 0.0001 && d > -0.0001
 }
 
 test "app starts in pass-through with an empty document" {
@@ -20,7 +25,7 @@ test "app starts in pass-through with an empty document" {
 
 test "ToggleMode flips the overlay mode, ends the gesture and forgets the hotkey handle" {
     let a = App.new()
-    a.handle(.Down { x: 1.0, y: 2.0, t: 0u64 })
+    a.handle(.Down { x: 1.0, y: 2.0, t: 0u64, pressure: .None })
     assert a.doc.is_drawing()
 
     a.hot_handle = 77u64
@@ -40,8 +45,8 @@ test "pointer messages drive the document" {
     a.handle(.Color { ink: INK_GREEN })
     assert a.doc.ink() == INK_GREEN
 
-    a.handle(.Down { x: 10.0, y: 10.0, t: 0u64 })
-    a.handle(.Move { x: 30.0, y: 10.0, t: 1000000u64 })
+    a.handle(.Down { x: 10.0, y: 10.0, t: 0u64, pressure: .None })
+    a.handle(.Move { x: 30.0, y: 10.0, t: 1000000u64, pressure: .None })
     a.handle(.Up)
     assert !a.doc.is_drawing()
     assert a.doc.stroke_count() == 1u64
@@ -49,6 +54,18 @@ test "pointer messages drive the document" {
 
     a.handle(.Undo)
     assert a.doc.stroke_count() == 0u64
+}
+
+test "pressure carried by pointer messages reaches the stroke widths" {
+    let a = App.new()
+    // 10 px in 1 ms would be the thinnest mouse stroke; pressure must decide the width instead.
+    a.handle(.Down { x: 0.0, y: 0.0, t: 0u64, pressure: .Some(0.25) })
+    a.handle(.Move { x: 10.0, y: 0.0, t: 1000000u64, pressure: .Some(0.75) })
+    a.handle(.Up)
+    assert a.doc.stroke_count() == 1u64
+    assert a.doc.strokes[0].pts.len() == 2u64
+    assert approx_app(a.doc.strokes[0].pts[0].w, width_for_pressure(0.25))
+    assert approx_app(a.doc.strokes[0].pts[1].w, width_for_pressure(0.75))
 }
 
 test "Pen, Eraser, Clear and Color messages update the right state" {
@@ -80,7 +97,7 @@ test "undo during an active gesture keeps the overlay interactive" {
     let a = App.new()
     a.handle(.ToggleMode)
     add_dot(mut a, 0.0, 0.0)
-    a.handle(.Down { x: 10.0, y: 10.0, t: 0u64 })
+    a.handle(.Down { x: 10.0, y: 10.0, t: 0u64, pressure: .None })
     assert a.doc.stroke_count() == 2u64
     a.handle(.Undo)
     assert a.doc.stroke_count() == 1u64
