@@ -1,0 +1,367 @@
+namespace screenink
+
+/// Logical screen area the prototype overlay covers.
+pub const SCREEN_W: f32 = 1536.0
+pub const SCREEN_H: f32 = 864.0
+
+/// Window key for the single overlay window.
+@derive(Copy, Eq, Show)
+pub struct Win {}
+
+@derive(Copy, Eq, Show)
+pub enum Tool {
+    Pen
+    Eraser
+}
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    ToggleMode
+    Clear
+    Undo
+    Pen
+    Eraser
+    Color { ink: u8 }
+    Down { x: f32, y: f32, t: u64 }
+    Move { x: f32, y: f32, t: u64 }
+    Up
+    Quit
+}
+
+@derive(Copy)
+pub struct Ink {
+    x: f32
+    y: f32
+    w: f32
+}
+
+pub struct Stroke {
+    ink: u8
+    pts: Vec<Ink>
+}
+
+pub struct State {
+    strokes: Vec<Stroke> = []
+    tool: Tool = .Pen
+    ink: u8 = 0u8
+    interactive: bool = false
+    drawing: bool = false
+    last_x: f32 = 0.0
+    last_y: f32 = 0.0
+    last_t: u64 = 0u64
+    hot_handle: u64 = 0u64
+    applied: bool = false
+}
+
+priv fn ink_color(ink: u8) -> ui.Color {
+    match ink {
+        0u8 => ui.Color.srgb(255u8, 59u8, 48u8, 1.0)
+        1u8 => ui.Color.srgb(255u8, 204u8, 0u8, 1.0)
+        2u8 => ui.Color.srgb(52u8, 199u8, 89u8, 1.0)
+        3u8 => ui.Color.srgb(0u8, 199u8, 190u8, 1.0)
+        4u8 => ui.Color.srgb(50u8, 173u8, 255u8, 1.0)
+        5u8 => ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+        _ => ui.Color.srgb(255u8, 59u8, 48u8, 1.0)
+    }
+}
+
+/// Total line segments drawn at `stride`, capped later by the 256-stroke canvas budget.
+priv fn segment_count(s: State, stride: u64) -> u64 {
+    let total: u64 = 0u64
+    for st in s.strokes {
+        let n = st.pts.len()
+        if n >= 2u64 {
+            total += (n - 1u64 + stride - 1u64) / stride
+        }
+    }
+    total
+}
+
+priv fn choose_stride(s: State) -> u64 {
+    let stride: u64 = 1u64
+    while stride < 512u64 && segment_count(s, stride) > 250u64 {
+        stride += 1u64
+    }
+    stride
+}
+
+/// Canvas painter: strokes are sampled every `stride` points so the whole drawing stays inside
+/// `ui.canvas.CTX_STROKES` (256 segments per frame).
+priv fn paint_ink(s: State, mut c: ui.canvas.Ctx) {
+    let stride = choose_stride(s)
+    let count = s.strokes.len()
+    let first = if count > 230u64 { count - 230u64 } else { 0u64 }
+    let idx: u64 = 0u64
+    for st in s.strokes {
+        if idx >= first {
+            let n = st.pts.len()
+            if n >= 2u64 {
+                let col = ink_color(st.ink)
+                let k: u64 = 1u64
+                let prev = st.pts[0]
+                while k < n {
+                    let cur = st.pts[k]
+                    let w = (prev.w + cur.w) * 0.5
+                    c.line(
+                        ui.canvas.Pt.new(prev.x, prev.y),
+                        ui.canvas.Pt.new(cur.x, cur.y),
+                        ui.canvas.StrokeStyle { width: w, ink: col, caps: ui.CAP_ROUND },
+                    )
+                    prev = cur
+                    k += stride
+                }
+                let last = st.pts[n - 1u64]
+                if prev.x != last.x || prev.y != last.y {
+                    let w = (prev.w + last.w) * 0.5
+                    c.line(
+                        ui.canvas.Pt.new(prev.x, prev.y),
+                        ui.canvas.Pt.new(last.x, last.y),
+                        ui.canvas.StrokeStyle { width: w, ink: col, caps: ui.CAP_ROUND },
+                    )
+                }
+            }
+        }
+        idx += 1u64
+    }
+}
+
+priv fn stroke_near(st: Stroke, x: f32, y: f32, r: f32) -> bool {
+    for p in st.pts {
+        let dx = p.x - x
+        let dy = p.y - y
+        if dx * dx + dy * dy <= r * r {
+            return true
+        }
+    }
+    false
+}
+
+priv fn erase_at(mut s: State, x: f32, y: f32) {
+    let kept: Vec<Stroke> = []
+    for st in move std.mem.take(mut s.strokes) {
+        if !stroke_near(st, x, y, 14.0) {
+            kept.push(st)
+        }
+    }
+    s.strokes = kept
+}
+
+priv fn add_point(mut s: State, x: f32, y: f32, t: u64) {
+    let dx = x - s.last_x
+    let dy = y - s.last_y
+    let dist = std.f32.sqrt(dx * dx + dy * dy)
+    if dist >= 1.2 {
+        let dt = (t - s.last_t).to_f32() / 1000000.0
+        let speed: f32 = if dt > 0.0 { dist / dt } else { 0.0 }
+        let target: f32 = 7.5 - speed * 1.1
+        let w: f32 = if target < 1.8 { 1.8 } else if target > 10.0 { 10.0 } else { target }
+        let n = s.strokes.len()
+        if n > 0u64 {
+            s.strokes[n - 1u64].pts.push(Ink { x, y, w })
+        }
+        s.last_x = x
+        s.last_y = y
+        s.last_t = t
+    }
+}
+
+priv fn on_canvas_input(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    let x = e.x
+    let y = e.y
+    let t = e.time_ns
+    match move e.kind {
+        .Down { button: .Left, .. } => .Send(Msg.Down { x, y, t }),
+        .Move => .Send(Msg.Move { x, y, t }),
+        .Up { .. } => .Send(Msg.Up),
+        .Cancel => .Send(Msg.Up),
+        _ => .Pass
+    }
+}
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { w: .Fixed(SCREEN_W), h: .Fixed(SCREEN_H) }, |mut v| {
+        v.canvas("ink", ui.Size { w: SCREEN_W, h: SCREEN_H }, |mut c, _| {
+            paint_ink(s, mut c)
+        })
+        v.on_input(|move e| on_canvas_input(move e))
+
+        v.key(ui.KeyIn.Hotkey { id: 1u32 }, ui.Mods {}, Msg.ToggleMode)
+        v.key(ui.KeyIn.Hotkey { id: 2u32 }, ui.Mods {}, Msg.Clear)
+        v.key(ui.KeyIn.Hotkey { id: 3u32 }, ui.Mods {}, Msg.Eraser)
+        v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.ToggleMode)
+        v.key(ui.KeyIn.Char { ch: 98u32 }, ui.Mods {}, Msg.Pen)
+        v.key(ui.KeyIn.Char { ch: 101u32 }, ui.Mods {}, Msg.Eraser)
+        v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods {}, Msg.Clear)
+        v.key(ui.KeyIn.Char { ch: 122u32 }, ui.Mods { ctrl: true }, Msg.Undo)
+        v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods {}, Msg.Color { ink: 0u8 })
+        v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods {}, Msg.Color { ink: 1u8 })
+        v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods {}, Msg.Color { ink: 2u8 })
+        v.key(ui.KeyIn.Char { ch: 52u32 }, ui.Mods {}, Msg.Color { ink: 3u8 })
+        v.key(ui.KeyIn.Char { ch: 53u32 }, ui.Mods {}, Msg.Color { ink: 4u8 })
+        v.key(ui.KeyIn.Char { ch: 54u32 }, ui.Mods {}, Msg.Color { ink: 5u8 })
+
+        if s.interactive {
+            let bar_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(24u8, 24u8, 30u8, 0.94)), radius: 10.0 })
+            v.col("hud", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.all(8.0), style: bar_style }, |mut v| {
+                v.row("tools", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+                    v.button("pen", "Pen [B]", Msg.Pen)
+                    v.button("eraser", "Eraser [E]", Msg.Eraser)
+                    v.button("undo", "Undo [Ctrl+Z]", Msg.Undo)
+                    v.button("clear", "Clear [C]", Msg.Clear)
+                    v.button("c1", "Red [1]", Msg.Color { ink: 0u8 })
+                    v.button("c2", "Yellow [2]", Msg.Color { ink: 1u8 })
+                    v.button("c3", "Green [3]", Msg.Color { ink: 2u8 })
+                    v.button("c4", "Cyan [4]", Msg.Color { ink: 3u8 })
+                    v.button("c5", "Blue [5]", Msg.Color { ink: 4u8 })
+                    v.button("c6", "White [6]", Msg.Color { ink: 5u8 })
+                    v.button("quit-or-pass", "Pass-through [Ctrl+Shift+D]", Msg.ToggleMode)
+                })
+            })
+        }
+    })
+}
+
+priv fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .ToggleMode => {
+            s.interactive = !s.interactive
+            s.drawing = false
+            s.hot_handle = 0u64
+        }
+        .Clear => {
+            s.strokes.clear()
+            s.drawing = false
+        }
+        .Undo => {
+            let n = s.strokes.len()
+            if n > 0u64 {
+                s.strokes = s.strokes.slice(0u64, n - 1u64)
+            }
+            s.drawing = false
+        }
+        .Pen => { s.tool = .Pen }
+        .Eraser => { s.tool = .Eraser }
+        .Color { ink } => {
+            s.ink = ink
+            s.tool = .Pen
+        }
+        .Down { x, y, t } => {
+            s.drawing = true
+            s.last_x = x
+            s.last_y = y
+            s.last_t = t
+            if s.tool is .Eraser {
+                erase_at(mut s, x, y)
+            } else {
+                let pts: Vec<Ink> = []
+                pts.push(Ink { x, y, w: 5.0 })
+                s.strokes.push(Stroke { ink: s.ink, pts })
+            }
+        }
+        .Move { x, y, t } => {
+            if s.drawing {
+                match s.tool {
+                    .Eraser => erase_at(mut s, x, y),
+                    .Pen => add_point(mut s, x, y, t)
+                }
+            }
+        }
+        .Up => { s.drawing = false }
+        .Quit => ()
+    }
+}
+
+priv fn overlay_spec(interactive: bool) -> ui.app.WindowSpec {
+    ui.app.WindowSpec {
+        kind: .OverlayHud {
+            size: ui.app.Size.new(SCREEN_W, SCREEN_H),
+            origin: .Some(ui.app.Point.new(0.0, 0.0)),
+            ignores_mouse: !interactive,
+            visible: true
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let r = ui.app.Runner.open<Win, Msg>()
+        defer r.close()
+        r.set_quit_policy(ui.app.QuitPolicy.Explicit)
+        let s = State {}
+        let opened = false
+        let clean = true
+        defer { if !clean { r.abort_turn() } }
+        while !r.should_exit() {
+            clean = false
+            if opened && s.applied != s.interactive {
+                // `ignores_mouse` is an open-time window flag: close the old overlay, reopen next turn.
+                s.applied = s.interactive
+                s.hot_handle = 0u64
+                r.sh.clear()
+                r.reconcile_windows()
+                clean = true
+                continue
+            }
+            r.sh.clear()
+            r.sh.window_with(Win {}, "ScreenInk", overlay_spec(s.interactive))
+            r.reconcile_windows()
+            let h = r.window_handle(Win {})
+            if h != 0u64 && h != s.hot_handle {
+                let mods = ui.engine.mac_mod_bits(ui.Mods { ctrl: true, shift: true }).to_u64()
+                let _ = ui.WindowHost.register_hotkey(h, 1u64, 0x44u64, mods)
+                let _ = ui.WindowHost.register_hotkey(h, 3u64, 0x45u64, mods)
+                s.hot_handle = h
+            }
+            if !opened {
+                s.applied = s.interactive
+            }
+            if !opened {
+                if !r.is_open(Win {}) {
+                    clean = true
+                    return 2u8
+                }
+                opened = true
+            }
+            let pump = r.begin_pre_shell()
+            loop {
+                match move pump {
+                    .Done => {
+                        if r.is_post_route() { break }
+                        if r.check_quit_after_step() { clean = true; return 0u8 }
+                        let qp = r.maybe_queue_quit()
+                        if !(qp is .Done) {
+                            pump = move qp
+                            continue
+                        }
+                        r.reconcile_wakes()
+                        r.begin_post_route()
+                        pump = r.poll_and_begin_route()
+                    }
+                    .Draw { slot } => {
+                        let leased = r.take_slot(slot)
+                        if move leased is .Some(lw) {
+                            defer r.restore_slot(slot, move lw)
+                            draw(s, mut lw.session.scene.draft)
+                        }
+                        pump = r.after_draw()
+                    }
+                    .On { slot, msg } => {
+                        let sink = r.begin_on_any(slot)
+                        on(mut s, move msg, mut sink)
+                        pump = r.end_on_any(slot, move sink)
+                    }
+                    .ShellChange { .. } => { pump = .Done }
+                }
+            }
+            clean = true
+        }
+        0u8
+    }
+}
+
+test "ink palette endpoints" {
+    let red = ink_color(0u8)
+    let white = ink_color(5u8)
+    assert red.a == 1.0
+    assert white.a == 1.0
+}
