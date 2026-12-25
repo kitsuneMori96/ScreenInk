@@ -13,7 +13,7 @@ Start here: `README.md`（功能/操作/限制）、`CONTRIBUTING.md`（约定/�
 
 ## 模块地图（都在 `namespace screenink`）
 
-- `main.blood`：组合根 + `ui.app.Runner` 主循环；首轮挂接全局热键/书写快捷键/穿透样式/压感/HUD 命中矩形/图标，之后模式切换就地切样式与快捷键/命中矩形并 `invalidate`，不重建 overlay；每轮外层把笔事件队列整批 drain 进 `App.handle` 后只 `invalidate` 一次
+- `main.blood`：组合根 + `ui.app.Runner` 主循环；首轮挂接全局热键/书写快捷键/穿透样式/压感/HUD 命中矩形/图标/托盘，之后模式切换就地切样式与快捷键/命中矩形/托盘提示并 `invalidate`，不重建 overlay；每轮外层先消费托盘命令（切换走 `App.handle`，退出跳出主循环由 defer 移除托盘并显示退出气泡），再把笔事件队列整批 drain 进 `App.handle` 后只 `invalidate` 一次
 - `app.blood`：`Msg`、`App`、`App.handle`（唯一的状态迁移入口，纯函数，可单测）、按页 `PageInk` 记忆（LRU 24）
 - `ink.blood`：`InkDoc`/`Stroke`/`PageInk`/`History` 领域模型和纯操作（落笔、延伸含静止/点按加压更新最新点宽度、擦除、撤销/重做、可撤销清空、三档笔宽、压力曲线/EMA、临时橡皮、画布 pan 与世界坐标、采样步长）
 - `render.blood`：`InkDoc` → `ui.canvas.Ctx`（应用 pan、Catmull-Rom 二次贝塞尔平滑、深色描边 + 本色两层、单点圆点）
@@ -25,6 +25,8 @@ Start here: `README.md`（功能/操作/限制）、`CONTRIBUTING.md`（约定/�
 - `win/overlay_win.c`：点击穿透垫片；对现有覆盖层 HWND 用 `SetWindowLongPtrW(GWL_EXSTYLE)` 增删 `WS_EX_LAYERED | WS_EX_TRANSPARENT` 并 `SetWindowPos(SWP_FRAMECHANGED)`；依赖 `ui_win_hwnd_for_host`，由 `package.blood` 根包 `ffi` 编译并链接 `user32`
 - `pen.blood`：Win32 笔输入 FFI 封装（`extern service PenWin`：`attach/detach/set_hud_rect/queue_len/queue_kind/queue_time/queue_x/queue_y/queue_pressure/queue_flags/queue_consume`）、压力归一化、`decode_pen_mods`
 - `win/pen_win.c`：覆盖层窗口子类化垫片；`WM_POINTER` 笔输入（含 `GetPointerPenInfoHistory` 历史回放）按样本写入 512 项无损队列（逻辑坐标、QPC 时间戳、原始压力、侧键标志）并 `ui_win_post_wake` 唤醒主循环；HUD 矩形内接触/悬停转发为鼠标消息；零压力接触状态机（缓冲 64 点：压力上升回放落笔，80ms + 6px 转平移，短按忽略）；第一侧键临时橡皮 / `THIRDBUTTON` 平移；吞掉 `PT_TOUCH` 与接触/手势期无按键鼠标移动；依赖 `ui` 的 C 符号 `ui_win_hwnd_for_host`/`blood_ui_now_ns`/`blood_ui_ui_scale`/`ui_win_post_wake`，由 `package.blood` 根包 `ffi` 编译并链接 `user32`
+- `tray.blood`：系统托盘 FFI 封装（`extern service TrayWin`：`attach/detach/set_state/poll_event`）与 `TRAY_EVENT_TOGGLE/QUIT` 常量
+- `win/tray_win.c`：托盘垫片；隐藏顶层窗口 `ScreenInkTrayWindowClass` + `Shell_NotifyIconW`（ID 101 图标、模式提示、启动/退出气泡、左键切换、右键 `TPM_RETURNCMD` 菜单、`TaskbarCreated` 重加图标、命令队列 + `ui_win_post_wake`）；退出时退出气泡停留约 1.8s 再删图标；依赖 `ui` 的 C 符号 `ui_win_post_wake`，由 `package.blood` 根包 `ffi` 编译并链接 `user32`/`shell32`
 - `config.blood`：所有可调常量（笔宽三档、描边、压感死区/gamma/平滑、最小采样间距、HUD 命中边距、撤销上限、分页预算、热键 id/VK、HUD 尺寸）；`palette.blood`：`INK_*`、`ink_color`、描边与 HUD 配色
 - `ink_tests.blood` / `palette_tests.blood` / `app_tests.blood` / `pen_tests.blood` / `view_tests.blood`：纯逻辑单测（同命名空间，各文件容差辅助函数不能重名：`approx`/`approx_app`/`approx_pen`/`approx_view`）
 
@@ -48,7 +50,8 @@ Start here: `README.md`（功能/操作/限制）、`CONTRIBUTING.md`（约定/�
 - `blood lint` 不加参数会附带大量依赖包的提示；只 lint 本仓库文件：`blood lint *.blood`（脚本已如此处理）。
 - `blood build` 默认 release 会去掉 `dbg`，调试用 `--dev` 或 `blood run`。
 - Blood 文档示例有时落后于编译器（例如 `ui.app.run` 的 `on` 签名），以 `blood check` 提示和 `.blood/pkgs/` 里的实际源码为准。
-- 压感 `extern service PenWin` 的调用方需要 `needs { PenWin }` 或在 `main` 里 `provide { PenWin } { ... }`；`main` 用多服务列表 `provide { ui.WindowHost, PenWin, IconWin, PageWin, ShortcutWin, OverlayWin } { ... }`。`Runner.window_handle` / `overlay.register_hotkeys` 的参数是不透明宿主令牌，不是 HWND，垫片内部用 `ui_win_hwnd_for_host` 解析。改 `win/pen_win.c` 时不要引入 `bool` 以外的 C23 特性假设（独立用旧版 cl 调试时需手动补 `<stdbool.h>`）；真实 `pen_debug.log` 之类的临时日志绝不能提交。
+- 压感 `extern service PenWin` 的调用方需要 `needs { PenWin }` 或在 `main` 里 `provide { PenWin } { ... }`；`main` 用多服务列表 `provide { ui.WindowHost, PenWin, IconWin, TrayWin, PageWin, ShortcutWin, OverlayWin } { ... }`。`Runner.window_handle` / `overlay.register_hotkeys` 的参数是不透明宿主令牌，不是 HWND，垫片内部用 `ui_win_hwnd_for_host` 解析。改 `win/pen_win.c` 时不要引入 `bool` 以外的 C23 特性假设（独立用旧版 cl 调试时需手动补 `<stdbool.h>`）；真实 `pen_debug.log` 之类的临时日志绝不能提交。
 - `OverlayHud` 在 Win32 上始终带 `WS_EX_NOACTIVATE`，不会获得键盘焦点：`ui.View.key(KeyIn.Char/Escape, ...)` 收不到真实按键，快捷键必须在书写模式注册为系统热键（`shortcut.blood` / `win/shortcut_win.c`，id 见 `config.blood`）并在 `view.bind_keys` 用空 `Mods` 的 `KeyIn.Hotkey { id }` 绑定。`ui` 的 `Mods.cmd` 才是物理 Ctrl（`.ctrl` 是 Win 键）。`win/shortcut_win.c` 的 `mods` 参数用 `ui.engine.mac_mod_bits(ui.Mods { ... })` 位（bit0 Ctrl / bit1 Shift / bit2 Alt / bit3 Win）。
 - 书写模式切换（`Alt+Z` / `Esc` / HUD 穿透按钮）已改为免重建：`win/overlay_win.c` 对同一 HWND 增删 `WS_EX_LAYERED | WS_EX_TRANSPARENT`，实测数毫秒生效（探针等 200–300ms 足够，1–2ms 轮询也可）。`ui` 仍无运行时点击穿透 API；`OverlayHud` 始终以 `ignores_mouse: false` 开窗，若改成 `true` 内部 `WM_NCHITTEST` 会永久 `HTTRANSPARENT`。跨进程 PowerShell 改样式无效（readback 为 0），验证必须走进程内或 `GetWindowLongPtrW` 只读检查 HWND/样式位。
+- 托盘验证进程外探针：`FindWindowW("ScreenInkTrayWindowClass", NULL)` 拿隐藏托盘窗口，`Shell_NotifyIconGetRect(hwnd, uID=1)` 验证图标已在通知区；`PostMessageW(tray, WM_APP+0x51, 1, WM_LBUTTONUP/WM_RBUTTONUP)` 模拟托盘回调，菜单用 `SendInput` 键盘（Down/Down/Enter 退出）验证；退出前退出气泡会让进程停留约 1.8s。`win/tray_win.c` 修改前先停掉运行中的 `screenink.exe`。
 - 压感端到端验证不要靠真实数位板：用 `CreateSyntheticPointerDevice(PT_PEN/PT_TOUCH, 1, POINTER_FEEDBACK_NONE)` + `InjectSyntheticPointerInput` 注入合成笔/触摸（探针放系统临时目录）。注意 `WM_POINTERUP` 的 `pressure` 是残留值，必须看 `penMask & PEN_MASK_PRESSURE`；合成坐标受调用进程 DPI 虚拟化影响，屏幕截图里的坐标不一定等于注入坐标。合成注入带 `PEN_FLAG_BARREL` 会把 `pointerFlags` 的 `FIRSTBUTTON` 换成 `SECONDBUTTON`（所以笔尖接触判定只看 `INCONTACT && !INVERTED`），并且无法注入 `THIRDBUTTON`/`FOURTHBUTTON`/`PEN_FLAG_ERASER`；验证平移状态机只能在临时构建里把 `INVERTED` 映射为平移（勿提交该临时映射）。

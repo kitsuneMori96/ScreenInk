@@ -1,0 +1,43 @@
+namespace screenink
+
+// Platform adapter: Win32 notification-area (system tray) icon via `win/tray_win.c`. The tray
+// gives visible feedback that ScreenInk is running (tooltip reflects writing/pass-through mode),
+// exposes a menu to toggle writing mode or exit, and removes itself with an exit balloon when the
+// process ends. Events are drained by `main.blood` and translated into `Msg`/quit requests.
+
+extern service TrayWin {
+    fn attach(host: u64, interactive: i32) -> i32 = "screenink_tray_attach"
+    fn detach() = "screenink_tray_detach"
+    fn set_state(interactive: i32) = "screenink_tray_set_state"
+    fn poll_event() -> i32 = "screenink_tray_poll_event"
+}
+
+/// Queued tray event codes (keep in sync with `TRAY_EVENT_*` in `win/tray_win.c`).
+pub const TRAY_EVENT_NONE: i32 = 0i32
+pub const TRAY_EVENT_TOGGLE: i32 = 1i32
+pub const TRAY_EVENT_QUIT: i32 = 2i32
+
+/// Creates/updates the notification-area icon for the process behind `host` (the opaque token
+/// from `Runner.window_handle`) with the current mode reflected in its tooltip. Failure is
+/// non-fatal: the overlay, hotkeys and toolbar keep working without a tray icon.
+pub fn attach_tray(host: u64, interactive: bool) needs { TrayWin } {
+    let flag = if interactive { 1i32 } else { 0i32 }
+    let _ = TrayWin.attach(host, flag)
+}
+
+/// Shows the exit balloon and removes the icon/hidden window. Safe to call even if `attach_tray`
+/// failed or was never called.
+pub fn detach_tray() needs { TrayWin } {
+    TrayWin.detach()
+}
+
+/// Updates the tray tooltip when the overlay switches between writing and pass-through modes.
+pub fn sync_tray_state(interactive: bool) needs { TrayWin } {
+    let flag = if interactive { 1i32 } else { 0i32 }
+    TrayWin.set_state(flag)
+}
+
+/// Pops the next pending tray event (`TRAY_EVENT_*`), or `TRAY_EVENT_NONE` when idle.
+pub fn poll_tray_event() -> i32 needs { TrayWin } {
+    TrayWin.poll_event()
+}

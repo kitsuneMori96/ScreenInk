@@ -41,7 +41,7 @@ pwsh -NoProfile -File scripts/build.ps1 -Task build -Dev   # -O0 且保留 dbg �
 ### 分层与依赖方向
 
 1. `config.blood`、`palette.blood`、`ink.blood`：纯数据与规则。`ink.blood` 不接触窗口宿主、输入事件或画布；`palette.blood` 只做 id → `ui.Color`。
-2. `render.blood`、`input.blood`、`overlay.blood`、`shortcut.blood`、`pen.blood`、`view.blood`、`win/*.c`：适配层。只做格式转换与平台调用，不写领域规则。`pen.blood` 是 Win32 笔输入 FFI 边界，`win/pen_win.c` 只负责子类化生命周期、`WM_POINTER` 到无损事件队列的转换、HUD 转发与零压力接触状态机；`shortcut.blood` + `win/shortcut_win.c` 只负责书写模式快捷键热键的注册与释放；`overlay.blood` + `win/overlay_win.c` 只负责覆盖层窗口规格与运行期点击穿透样式；笔宽曲线等规则留在 `ink.blood`。
+2. `render.blood`、`input.blood`、`overlay.blood`、`shortcut.blood`、`pen.blood`、`tray.blood`、`view.blood`、`win/*.c`：适配层。只做格式转换与平台调用，不写领域规则。`pen.blood` 是 Win32 笔输入 FFI 边界，`win/pen_win.c` 只负责子类化生命周期、`WM_POINTER` 到无损事件队列的转换、HUD 转发与零压力接触状态机；`tray.blood` + `win/tray_win.c` 只负责托盘图标、气泡、菜单与命令队列；`shortcut.blood` + `win/shortcut_win.c` 只负责书写模式快捷键热键的注册与释放；`overlay.blood` + `win/overlay_win.c` 只负责覆盖层窗口规格与运行期点击穿透样式；笔宽曲线等规则留在 `ink.blood`。
 3. `app.blood`：`Msg`、`App` 和唯一的纯状态迁移函数 `App.handle`。
 4. `main.blood`：组合根与 `ui.app.Runner` 主循环，不承载业务规则。
 
@@ -62,7 +62,7 @@ pwsh -NoProfile -File scripts/build.ps1 -Task build -Dev   # -O0 且保留 dbg �
 ### 错误与失败
 
 - Blood 的 `Vec.pop` / `Vec.remove` 等会 `fails`，必须显式处理；不允许用 `let _ =` 静默吞掉可能失败的结果（热键注册、`attach_pen` 的窗口尚未就绪这类已明确记录为可忽略的除外，需写注释说明原因）。
-- `package.blood` 的 `ffi.windows.c_sources` 是仓库内唯一的 C 入口；`win/pen_win.c` 依赖 `ui` 私有 C 符号 `ui_win_hwnd_for_host`、`blood_ui_now_ns`、`blood_ui_ui_scale` 与 `ui_win_post_wake`，`win/shortcut_win.c`、`win/page_win.c`、`win/overlay_win.c` 依赖 `ui_win_hwnd_for_host`，升级 `ui` 或工具链时要做压感/队列、HUD 操作、页面 key、快捷键与免重建模式切换回归（见 `docs/ARCHITECTURE.md`）。
+- `package.blood` 的 `ffi.windows.c_sources` 是仓库内唯一的 C 入口；`win/pen_win.c` 依赖 `ui` 私有 C 符号 `ui_win_hwnd_for_host`、`blood_ui_now_ns`、`blood_ui_ui_scale` 与 `ui_win_post_wake`，`win/shortcut_win.c`、`win/page_win.c`、`win/overlay_win.c` 依赖 `ui_win_hwnd_for_host`，`win/tray_win.c` 依赖 `ui_win_post_wake` 并链接 `shell32`；升级 `ui` 或工具链时要做压感/队列、HUD 操作、托盘、页面 key、快捷键与免重建模式切换回归（见 `docs/ARCHITECTURE.md`）。
 - 宿主时间戳等外部输入不可信：使用前做边界处理（参考 `extend_pen` 的反向时间戳处理），并写测试固定行为。
 
 ### 测试

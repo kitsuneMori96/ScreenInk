@@ -8,20 +8,21 @@ Package {
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
     ]
-    // Win32 shims: `win/pen_win.c` translates WM_POINTER pen input into the mouse events `ui`
-    // consumes and exposes timestamped pressure samples (see pen.blood); `win/icon_win.c`
-    // attaches the application icon resource (ID 101) to the overlay window (see icon.blood);
-    // `win/page_win.c` keys the foreground window/title so ink can stick to its page (page.blood);
-    // `win/shortcut_win.c` registers drawing-mode shortcut hotkeys on the non-activating overlay
-    // (shortcut.blood); `win/overlay_win.c` toggles `WS_EX_LAYERED | WS_EX_TRANSPARENT` on the
-    // live overlay window so mode switches do not rebuild the window (overlay.blood).
-    // `scripts/build.ps1` embeds `assets/screenink.ico` into screenink.exe after linking.
+    // Win32 shims: `win/pen_win.c` translates WM_POINTER pen input into a structured event queue
+    // (see pen.blood); `win/icon_win.c` attaches the application icon resource (ID 101) to the
+    // overlay window (see icon.blood); `win/tray_win.c` owns the notification-area icon, menu and
+    // exit balloon (see tray.blood); `win/page_win.c` keys the foreground window/title so ink can
+    // stick to its page (page.blood); `win/shortcut_win.c` registers drawing-mode shortcut hotkeys
+    // on the non-activating overlay (shortcut.blood); `win/overlay_win.c` toggles
+    // `WS_EX_LAYERED | WS_EX_TRANSPARENT` on the live overlay window so mode switches do not
+    // rebuild the window (overlay.blood). `scripts/build.ps1` embeds `assets/screenink.ico` into
+    // screenink.exe after linking.
     ffi: .Some { value: Ffi {
-        symbols: ["screenink_pen_*", "screenink_icon_*", "screenink_page_*", "screenink_shortcut_*", "screenink_overlay_*"]
+        symbols: ["screenink_pen_*", "screenink_icon_*", "screenink_tray_*", "screenink_page_*", "screenink_shortcut_*", "screenink_overlay_*"]
         windows: Link {
-            c_sources: ["win/pen_win.c", "win/icon_win.c", "win/page_win.c", "win/shortcut_win.c", "win/overlay_win.c"]
+            c_sources: ["win/pen_win.c", "win/icon_win.c", "win/tray_win.c", "win/page_win.c", "win/shortcut_win.c", "win/overlay_win.c"]
             c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-D_WIN32_WINNT=0x0A00"]
-            libs: ["user32"]
+            libs: ["user32", "shell32"]
         }
     } }
 }

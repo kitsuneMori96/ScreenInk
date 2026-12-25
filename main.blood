@@ -1,14 +1,14 @@
 namespace screenink
 
 // Composition root. Wires the pure app state (`app.blood`), the view (`view.blood`) and the
-// platform adapters (`overlay.blood`, `pen.blood`, `icon.blood`, `page.blood`, `input.blood`,
-// `shortcut.blood`) around `ui.app.Runner`.
+// platform adapters (`overlay.blood`, `pen.blood`, `icon.blood`, `tray.blood`, `page.blood`,
+// `input.blood`, `shortcut.blood`) around `ui.app.Runner`.
 //
 // The Runner loop below follows the canonical multi-turn pattern from the `ui.app` package:
 // each turn declares the window, pumps draws/messages until the turn completes, and releases
 // the window host on exit. Window handles never escape this file except to the platform
 // adapters (`register_hotkeys`, `apply_drawing_shortcuts`, `apply_overlay_mode`, `attach_pen`,
-// `attach_icon`, `current_page_id`).
+// `attach_icon`, `attach_tray`, `current_page_id`).
 
 /// Publishes the HUD hit rectangle to the pen shim while drawing; disables toolbar forwarding in
 /// pass-through mode.
@@ -23,9 +23,10 @@ priv fn sync_pen_hud_hit(interactive: bool) needs { PenWin } {
 
 /// Process entry point. Returns 0 on a normal close, 2 if the overlay could not be opened.
 pub fn main() -> u8 {
-    provide { ui.WindowHost, PenWin, IconWin, PageWin, ShortcutWin, OverlayWin } {
+    provide { ui.WindowHost, PenWin, IconWin, TrayWin, PageWin, ShortcutWin, OverlayWin } {
         let r = ui.app.Runner.open<Win, Msg>()
         defer r.close()
+        defer detach_tray()
         defer detach_pen()
         r.set_quit_policy(ui.app.QuitPolicy.Explicit)
         let app = App.new()
@@ -42,9 +43,27 @@ pub fn main() -> u8 {
             r.sh.every("page-watch", std.time.millis(PAGE_POLL_MS), Msg.PageTick)
             r.reconcile_windows()
 
-            // The first turn attaches global hotkeys, the pen pressure subclass and the icon to
-            // the newly opened HWND. The window is never rebuilt afterwards, so this runs once.
+            // The first turn attaches global hotkeys, the pen pressure subclass, the icon and the
+            // tray icon to the newly opened HWND. The window is never rebuilt afterwards, so this
+            // runs once.
             let h = r.window_handle(Win {})
+            // Drain tray commands before applying mode changes so a tray click/menu toggle (or a
+            // quit) is handled in the same outer turn.
+            let tray_quit = false
+            loop {
+                let ev = poll_tray_event()
+                if ev == TRAY_EVENT_NONE { break }
+                if ev == TRAY_EVENT_TOGGLE {
+                    app.handle(.ToggleMode)
+                } else if ev == TRAY_EVENT_QUIT {
+                    tray_quit = true
+                    break
+                }
+            }
+            if tray_quit {
+                clean = true
+                break
+            }
             if h != 0u64 && h != app.hot_handle {
                 register_hotkeys(h)
                 apply_drawing_shortcuts(h, app.interactive)
@@ -52,6 +71,7 @@ pub fn main() -> u8 {
                 attach_pen(h)
                 sync_pen_hud_hit(app.interactive)
                 attach_icon(h)
+                attach_tray(h, app.interactive)
                 let id = current_page_id(h)
                 if id != 0u64 {
                     app.handle(.Context { id })
@@ -65,6 +85,7 @@ pub fn main() -> u8 {
                 apply_overlay_mode(h, app.interactive)
                 apply_drawing_shortcuts(h, app.interactive)
                 sync_pen_hud_hit(app.interactive)
+                sync_tray_state(app.interactive)
                 app.applied = app.interactive
                 r.invalidate(Win {})
             }

@@ -29,6 +29,7 @@
 - 笔侧键：第一侧键（`SECONDBUTTON` 或仅 `PEN_FLAG_BARREL`/`PEN_FLAG_ERASER`）按住临时切换橡皮（不改全局工具选择）；第二侧键按住拖动平移画布——支持 `THIRDBUTTON` 的驱动立即平移，只报“零压力笔尖接触”的驱动（Gaomon）由状态机先缓冲 64 点，压力上升回放为落笔，零压持续 80ms 且位移 ≥ 6 逻辑像素转平移，短按不落墨不平移；平移使用世界坐标 + `pan_x/pan_y`（输入减 pan、渲染加 pan、HUD 不动），`PageInk` 随页保存 pan（空白页平移也算有内容），两键同时按下平移优先
 - HUD 笔操作与悬停反馈：`view.hud_bounds()`（胶囊布局 + `HUD_HIT_MARGIN`）下发给垫片，起始于 HUD 内的笔接触转发为左键消息操作按钮、笔悬停只转发 HUD 内移动；HUD 按钮改为外层带样式 `col` 承载底色/悬停/按下与点击、内层 `canvas_static` 自绘图标（`ui` 不给 `Spacer` 画按钮底色），胶囊 `row` 关闭后挂 `on_input(.Take)` 吞掉间隙/内边距事件
 - 新增压力曲线/平滑、静止加压宽度更新、临时橡皮、画布平移与世界坐标、`PageInk` pan、`App` 侧键橡皮/平移/切页记忆、`decode_pen_mods`、`hud_bounds` 布局契约单测（共 52 个纯逻辑单测）；合成注入验证压力坡度线变粗、正弦曲线无缺列、零压长按/快速拖动平移位移精确、零压短按与快速零压点按无副作用、正压快速点按可见、侧键临时橡皮擦除整笔、HUD 悬停/笔点按清空与选色、320 样本 burst 无缺列，`THIRDBUTTON` 平移走同一平移状态机
+- 系统托盘：新增 `tray.blood` + `win/tray_win.c`，用隐藏顶层窗口承载 `Shell_NotifyIconW` 图标（复用 exe 内嵌图标 ID 101）；启动弹出托盘气泡提示运行方式，托盘提示随书写/穿透模式更新，左键单击切换模式，右键菜单包含「书写模式 (Alt+Z)」与「退出 ScreenInk」，双击只切换一次，Explorer 重启（`TaskbarCreated`）自动重加图标；托盘命令经队列 + `ui_win_post_wake` 交回主循环，切换仍走 `App.handle(.ToggleMode)`，退出前显示「ScreenInk 已退出」气泡并停留约 1.8 秒再移除图标；`main.blood` 首轮挂接托盘、模式切换同步托盘状态、退出 defer 移除；`package.blood` 增加 `screenink_tray_*` 符号并链接 `shell32`；进程外探针验证 `Shell_NotifyIconGetRect` 命中通知区、左键/菜单切换样式、菜单退出码 0 且退出气泡成功发出
 
 ### Changed
 
@@ -40,8 +41,8 @@
 - 笔宽改为“有笔压按压力曲线/EMA 映射到当前档位 `MIN..=MAX`，否则按速度模拟”；`InkDoc.pointer_down/pointer_move/extend_pen` 与 `Msg.Down/Move` 增加可选 `pressure` 参数，随后 `Msg.Down/Move` 再增加 `pen: PenMods`
 - 三档笔宽整体调细为 `0.35–2.6 / 0.6–4.6 / 1.0–7.8`，描边 `STROKE_OUTLINE_PAD` 由 1.3 调到 0.5；`render.paint_stroke` 用 Catmull-Rom 切线的二次贝塞尔（`quad_bezier`）平滑，每段仍只发一条画布线段，分页预算不变；`paint_page` 应用画布 pan
 - 压感曲线常量集中到 `config.blood`（`PEN_PRESSURE_DEADZONE=0.012/GAMMA=0.75/SMOOTHING=0.6`，`POINT_MIN_DISTANCE=0.8`，新增 `HUD_HIT_MARGIN=4.0`）；笔输入从与时间戳配对的压力缓冲改为 512 项结构化无损队列，`main.blood` 每轮外层 drain 后只 `invalidate` 一次，鼠标 `canvas_reply` 不再附带笔压
-- 主循环改为窗口只创建一次：首轮挂接全局热键、书写快捷键、点击穿透样式、压感子类与图标，模式切换时就地切换样式与快捷键并 `invalidate` 重绘；`ToggleMode` 不再清零 `hot_handle`，退出时恢复原窗口过程
-- `package.blood` 增加根包 FFI 配置（编译 `win/pen_win.c`、`win/icon_win.c`、`win/page_win.c`、`win/shortcut_win.c`、`win/overlay_win.c` 并链接 `user32`）
+- 主循环改为窗口只创建一次：首轮挂接全局热键、书写快捷键、点击穿透样式、压感子类、图标与托盘，模式切换时就地切换样式与快捷键、同步托盘提示并 `invalidate` 重绘，每轮外层先消费托盘命令再 drain 笔事件队列；`ToggleMode` 不再清零 `hot_handle`，退出时恢复原窗口过程并移除托盘图标
+- `package.blood` 增加根包 FFI 配置（编译 `win/pen_win.c`、`win/icon_win.c`、`win/tray_win.c`、`win/page_win.c`、`win/shortcut_win.c`、`win/overlay_win.c` 并链接 `user32`、`shell32`）
 - 全局热键调整：切换主组合改为 `Alt+Z`（`Ctrl+Alt+D` 保留为备用），橡皮保留 `Ctrl+Shift+E` / `Ctrl+Alt+E`；工具栏标签改为 `Pass-through [Alt+Z]`、`Eraser [E / Ctrl+Alt+E]`，避开 Edge/Chrome 占用的 `Ctrl+Shift+D`
 
 ### Fixed
@@ -60,6 +61,7 @@
 - 修复数位板书写“太粗、粗细变化不明显、跟手差、像拉着直线段端点写字”的问题：笔输入改走无损队列，不再被 `ui` inbox 合并或每事件触发一轮探测绘制；压力曲线改用 `gamma 0.75` 展开常用中低压力段、笔宽与描边整体调细、最小采样间距降到 0.8，并让静止/点按加压更新最新点宽度；`WM_POINTERUPDATE` 历史回放后若无可回放点或仍在零压待分类则补喂当前样本，避免压力提升晚一帧
 - 修复零压力接触的短按误落墨/误平移：零压短按与快速零压拖动/点按不产生笔迹也不移动画布；平移仅在持续 80ms 且位移 ≥ 6 逻辑像素后生效
 - 修复 HUD 按钮悬停/按下无底色反馈、胶囊间隙点击落到画布的问题：按钮表面改由带样式外层 `col` 承载，胶囊 `row` 显式结束作用域后挂 `on_input(.Take)`；`hud_bounds` 下发给垫片使笔点按 HUD 正常、笔在 HUD 上悬停有反馈、胶囊间隙不落墨；`WM_POINTERUP` 只在擦除侧键曾按住时才补发清除用的无压移动，普通点按不再产生多余移动事件与重绘
+- 修复启动应用后无任何可见反馈、退出后用户无法知晓的问题：启动时托盘图标加启动气泡告知运行状态，托盘提示跟随模式，左键/菜单可切换并退出，退出前显示退出气泡再移除图标
 
 ## [0.1.0] - 2026-12-24
 
