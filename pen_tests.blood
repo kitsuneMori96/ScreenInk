@@ -8,6 +8,15 @@ priv fn approx_pen(got: f32, want: f32) -> bool {
     d < 0.0001 && d > -0.0001
 }
 
+test "decode_pen_mods unpacks eraser and pan event flags" {
+    assert decode_pen_mods(0i32) == PenMods { eraser: false, pan: false }
+    assert decode_pen_mods(PEN_EVENT_ERASER) == PenMods { eraser: true, pan: false }
+    assert decode_pen_mods(PEN_EVENT_PAN) == PenMods { eraser: false, pan: true }
+    assert decode_pen_mods(PEN_EVENT_ERASER | PEN_EVENT_PAN) == PenMods { eraser: true, pan: true }
+    // Unknown bits are ignored.
+    assert decode_pen_mods(1024i32) == PenMods { eraser: false, pan: false }
+}
+
 test "negative raw pressure means no pressure sample" {
     let missing = normalize_pressure(-1i32)
     assert missing is .None

@@ -36,11 +36,37 @@ test "width follows speed and clamps to preset bounds" {
     assert pen_width_base(.Medium) < pen_width_base(.Thick)
 }
 
+test "pressure curve removes the dead zone and keeps low pressure fine" {
+    assert approx(pressure_curve(0.0), 0.0)
+    assert approx(pressure_curve(PEN_PRESSURE_DEADZONE), 0.0)
+    assert approx(pressure_curve(1.0), 1.0)
+    assert approx(pressure_curve(-0.5), 0.0)
+    assert approx(pressure_curve(2.0), 1.0)
+    let mid = pressure_curve(0.5)
+    let u = (0.5 - PEN_PRESSURE_DEADZONE) / (1.0 - PEN_PRESSURE_DEADZONE)
+    assert approx(mid, std.f32.pow(u, PEN_PRESSURE_GAMMA))
+    // Gamma > 1 keeps the midpoint below linear so light touches stay thin.
+    assert mid < 0.5
+    assert pressure_curve(0.2) < pressure_curve(0.6)
+    assert pressure_curve(0.6) < pressure_curve(0.9)
+}
+
+test "pressure smoothing follows an exponential moving average" {
+    assert approx(smooth_pressure(0.0, 0.5), PEN_PRESSURE_SMOOTHING * 0.5)
+    assert approx(smooth_pressure(0.5, 0.5), 0.5)
+    let next = smooth_pressure(0.2, 0.8)
+    assert approx(next, 0.2 + PEN_PRESSURE_SMOOTHING * (0.8 - 0.2))
+    // Values are clamped before smoothing.
+    assert approx(smooth_pressure(-1.0, 0.5), PEN_PRESSURE_SMOOTHING * 0.5)
+    assert approx(smooth_pressure(2.0, 1.0), 1.0)
+    assert approx(smooth_pressure(0.5, 2.0), 0.5 + PEN_PRESSURE_SMOOTHING * 0.5)
+}
+
 test "width follows normalized pressure and clamps to bounds" {
     let (lo, hi) = pen_width_bounds(.Thin)
     assert approx(width_for_pressure(.Thin, 0.0), lo)
     assert approx(width_for_pressure(.Thin, 1.0), hi)
-    assert approx(width_for_pressure(.Thin, 0.5), (lo + hi) * 0.5)
+    assert approx(width_for_pressure(.Thin, 0.5), lo + (hi - lo) * pressure_curve(0.5))
     // Out-of-range pressure is clamped instead of producing an extreme width.
     assert approx(width_for_pressure(.Thin, -0.5), lo)
     assert approx(width_for_pressure(.Thin, 2.0), hi)
@@ -108,22 +134,37 @@ test "pressure pen drives width from contact and ignores pointer speed" {
     assert d.strokes[0].pts.len() == 1u64
     assert approx(d.strokes[0].pts[0].w, width_for_pressure(.Thin, 0.25))
 
-    // 10 px in 1 ms would hit the minimum width for a mouse, but pen pressure wins.
+    // 10 px in 1 ms would hit the minimum width for a mouse, but pen pressure wins and is
+    // exponentially smoothed from the previous width-driving pressure.
     d.pointer_move(10.0, 0.0, 1000000u64, .Some(0.75))
     assert d.strokes[0].pts.len() == 2u64
-    assert approx(d.strokes[0].pts[1].w, width_for_pressure(.Thin, 0.75))
+    let p1 = smooth_pressure(0.25, 0.75)
+    assert approx(d.strokes[0].pts[1].w, width_for_pressure(.Thin, p1))
 
-    // Zero pressure is valid and yields the thinnest stroke.
+    // Zero pressure is valid and keeps smoothing toward the thinnest stroke.
     d.pointer_move(12.0, 0.0, 2000000u64, .Some(0.0))
     assert d.strokes[0].pts.len() == 3u64
-    assert approx(d.strokes[0].pts[2].w, PEN_WIDTH_THIN_MIN)
+    let p2 = smooth_pressure(p1, 0.0)
+    assert approx(d.strokes[0].pts[2].w, width_for_pressure(.Thin, p2))
+    assert d.strokes[0].pts[2].w < d.strokes[0].pts[1].w
 
     // A sample without pressure (mouse, or a digitizer without pressure support) falls back to
     // speed: 2 px in 1 ms -> base - 2 * falloff scaled to the thin preset.
     d.pointer_move(14.0, 0.0, 3000000u64, .None)
     assert d.strokes[0].pts.len() == 4u64
     assert approx(d.strokes[0].pts[3].w, width_for_speed(.Thin, 2.0))
+
+    // A later pressure sample starts a fresh smoothed sequence from its own value.
+    d.pointer_move(16.0, 0.0, 4000000u64, .Some(0.75))
+    assert d.strokes[0].pts.len() == 5u64
+    assert approx(d.strokes[0].pts[4].w, width_for_pressure(.Thin, 0.75))
     d.pointer_up()
+
+    // Zero pressure from the first contact yields the thinnest stroke.
+    let fresh = InkDoc.new()
+    fresh.pointer_down(0.0, 0.0, 0u64, .Some(0.0))
+    assert approx(fresh.strokes[0].pts[0].w, PEN_WIDTH_THIN_MIN)
+    fresh.pointer_up()
 }
 
 test "fast pointer moves produce a thinner stroke than slow ones" {
@@ -378,6 +419,85 @@ test "page snapshots carry ink and history while keeping the global brush" {
 
     let empty = PageInk.empty()
     assert !empty.has_content()
+}
+
+test "pen eraser side button temporarily overrides the tool without changing the selection" {
+    let d = InkDoc.new()
+    add_polyline(mut d, 0.0, 0.0, 3u64)
+    d.set_pen_eraser(true)
+    assert d.is_pen_eraser_held()
+    let held = d.tool()
+    assert held is .Eraser
+    d.pointer_down(0.0, 0.0, 0u64, .Some(0.9))
+    assert d.stroke_count() == 0u64
+    d.pointer_up()
+
+    d.set_pen_eraser(false)
+    assert !d.is_pen_eraser_held()
+    let released = d.tool()
+    assert released is .Pen
+    d.pointer_down(10.0, 10.0, 0u64, .None)
+    d.pointer_up()
+    assert d.stroke_count() == 1u64
+
+    // Switching the override mid-gesture ends the gesture so the next press uses the new tool.
+    d.pointer_down(20.0, 20.0, 0u64, .None)
+    assert d.is_drawing()
+    d.set_pen_eraser(true)
+    assert !d.is_drawing()
+    d.pointer_up()
+}
+
+test "pan shifts the viewport and pointer coordinates are converted to world space" {
+    let d = InkDoc.new()
+    add_polyline(mut d, 10.0, 20.0, 2u64) // world point at (10, 20)
+    d.pan_begin(100.0, 100.0)
+    assert d.is_panning()
+    d.pan_to(130.0, 90.0)
+    assert approx(d.pan_x(), 30.0)
+    assert approx(d.pan_y(), -10.0)
+    // Moving before pan starts is ignored once the gesture ends.
+    d.pointer_up()
+    assert !d.is_panning()
+    d.pan_to(999.0, 999.0)
+    assert approx(d.pan_x(), 30.0)
+    assert approx(d.pan_y(), -10.0)
+
+    // Screen (40, 10) maps to world (10, 20), so the existing stroke is erased there.
+    d.set_tool(.Eraser)
+    d.pointer_down(40.0, 10.0, 0u64, .None)
+    d.pointer_up()
+    assert d.stroke_count() == 0u64
+    d.set_tool(.Pen)
+
+    // New ink is stored in world coordinates (screen minus pan).
+    d.pointer_down(50.0, 30.0, 0u64, .None)
+    d.pointer_up()
+    assert approx(d.strokes[0].pts[0].x, 20.0)
+    assert approx(d.strokes[0].pts[0].y, 40.0)
+}
+
+test "page snapshots carry the viewport pan" {
+    let d = InkDoc.new()
+    add_polyline(mut d, 0.0, 0.0, 2u64)
+    d.pan_begin(0.0, 0.0)
+    d.pan_to(25.0, -15.0)
+    d.pointer_up()
+    let saved = d.take_page()
+    assert approx(saved.pan_x, 25.0)
+    assert approx(saved.pan_y, -15.0)
+    assert approx(d.pan_x(), 0.0)
+    assert approx(d.pan_y(), 0.0)
+    d.put_page(move saved)
+    assert approx(d.pan_x(), 25.0)
+    assert approx(d.pan_y(), -15.0)
+
+    // A blank page that was only panned still counts as worth remembering.
+    let blank = InkDoc.new()
+    blank.pan_begin(0.0, 0.0)
+    blank.pan_to(12.0, 4.0)
+    blank.pointer_up()
+    assert blank.take_page().has_content()
 }
 
 test "selecting a color switches back to the pen and applies to new strokes" {

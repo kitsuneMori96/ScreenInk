@@ -4,8 +4,20 @@ namespace screenink
 // function, so these tests pin the behaviour of shortcuts and toolbar buttons without opening
 // a window.
 
+priv fn no_pen() -> PenMods {
+    PenMods { eraser: false, pan: false }
+}
+
+priv fn eraser_pen() -> PenMods {
+    PenMods { eraser: true, pan: false }
+}
+
+priv fn pan_pen() -> PenMods {
+    PenMods { eraser: false, pan: true }
+}
+
 priv fn add_dot(mut a: App, x: f32, y: f32) {
-    a.handle(.Down { x, y, t: 0u64, pressure: .None })
+    a.handle(.Down { x, y, t: 0u64, pressure: .None, pen: no_pen() })
     a.handle(.Up)
 }
 
@@ -25,7 +37,7 @@ test "app starts in pass-through with an empty document" {
 
 test "ToggleMode flips the overlay mode, ends the gesture and keeps the window handle" {
     let a = App.new()
-    a.handle(.Down { x: 1.0, y: 2.0, t: 0u64, pressure: .None })
+    a.handle(.Down { x: 1.0, y: 2.0, t: 0u64, pressure: .None, pen: no_pen() })
     assert a.doc.is_drawing()
 
     a.hot_handle = 77u64
@@ -46,8 +58,8 @@ test "pointer messages drive the document" {
     a.handle(.Color { ink: INK_GREEN })
     assert a.doc.ink() == INK_GREEN
 
-    a.handle(.Down { x: 10.0, y: 10.0, t: 0u64, pressure: .None })
-    a.handle(.Move { x: 30.0, y: 10.0, t: 1000000u64, pressure: .None })
+    a.handle(.Down { x: 10.0, y: 10.0, t: 0u64, pressure: .None, pen: no_pen() })
+    a.handle(.Move { x: 30.0, y: 10.0, t: 1000000u64, pressure: .None, pen: no_pen() })
     a.handle(.Up)
     assert !a.doc.is_drawing()
     assert a.doc.stroke_count() == 1u64
@@ -60,13 +72,78 @@ test "pointer messages drive the document" {
 test "pressure carried by pointer messages reaches the stroke widths" {
     let a = App.new()
     // 10 px in 1 ms would be the thinnest mouse stroke; pressure must decide the width instead.
-    a.handle(.Down { x: 0.0, y: 0.0, t: 0u64, pressure: .Some(0.25) })
-    a.handle(.Move { x: 10.0, y: 0.0, t: 1000000u64, pressure: .Some(0.75) })
+    a.handle(.Down { x: 0.0, y: 0.0, t: 0u64, pressure: .Some(0.25), pen: no_pen() })
+    a.handle(.Move { x: 10.0, y: 0.0, t: 1000000u64, pressure: .Some(0.75), pen: no_pen() })
     a.handle(.Up)
     assert a.doc.stroke_count() == 1u64
     assert a.doc.strokes[0].pts.len() == 2u64
     assert approx_app(a.doc.strokes[0].pts[0].w, width_for_pressure(.Thin, 0.25))
-    assert approx_app(a.doc.strokes[0].pts[1].w, width_for_pressure(.Thin, 0.75))
+    assert approx_app(a.doc.strokes[0].pts[1].w, width_for_pressure(.Thin, smooth_pressure(0.25, 0.75)))
+}
+
+test "pen eraser side button erases temporarily and keeps the global pen selected" {
+    let a = App.new()
+    add_dot(mut a, 10.0, 10.0)
+    assert a.doc.stroke_count() == 1u64
+
+    // Holding the eraser side button erases without pressing the HUD eraser.
+    a.handle(.Down { x: 10.0, y: 10.0, t: 0u64, pressure: .Some(0.9), pen: eraser_pen() })
+    a.handle(.Up)
+    assert a.doc.stroke_count() == 0u64
+    assert a.doc.is_pen_eraser_held()
+
+    // Releasing the button (reported by the next hover event) restores the global pen.
+    a.handle(.Move { x: 10.0, y: 10.0, t: 1000000u64, pressure: .None, pen: no_pen() })
+    assert !a.doc.is_pen_eraser_held()
+    let tool = a.doc.tool()
+    assert tool is .Pen
+    add_dot(mut a, 20.0, 20.0)
+    assert a.doc.stroke_count() == 1u64
+}
+
+test "pen pan side button drags the viewport and keeps ink in world coordinates" {
+    let a = App.new()
+    add_dot(mut a, 10.0, 10.0)
+    a.handle(.Down { x: 100.0, y: 100.0, t: 0u64, pressure: .None, pen: pan_pen() })
+    assert a.doc.is_panning()
+    a.handle(.Move { x: 140.0, y: 90.0, t: 1000000u64, pressure: .None, pen: pan_pen() })
+    assert approx_app(a.doc.pan_x(), 40.0)
+    assert approx_app(a.doc.pan_y(), -10.0)
+    a.handle(.Up)
+    assert !a.doc.is_panning()
+    // Releasing the pan button does not create ink.
+    assert a.doc.stroke_count() == 1u64
+
+    // Screen (80, 30) is world (40, 40) with the pan offset applied.
+    a.handle(.Down { x: 80.0, y: 30.0, t: 2000000u64, pressure: .None, pen: no_pen() })
+    a.handle(.Up)
+    assert a.doc.stroke_count() == 2u64
+    assert approx_app(a.doc.strokes[1].pts[0].x, 40.0)
+    assert approx_app(a.doc.strokes[1].pts[0].y, 40.0)
+
+    // The eraser side button also works in world space: screen (50, 0) is the first dot.
+    a.handle(.Down { x: 50.0, y: 0.0, t: 3000000u64, pressure: .Some(0.9), pen: eraser_pen() })
+    a.handle(.Up)
+    assert a.doc.stroke_count() == 1u64
+    assert approx_app(a.doc.strokes[0].pts[0].x, 40.0)
+}
+
+test "page switches remember each page's pan offset" {
+    let a = App.new()
+    a.handle(.Context { id: 1u64 })
+    add_dot(mut a, 10.0, 10.0)
+    a.handle(.Down { x: 0.0, y: 0.0, t: 0u64, pressure: .None, pen: pan_pen() })
+    a.handle(.Move { x: 30.0, y: 20.0, t: 1000000u64, pressure: .None, pen: pan_pen() })
+    a.handle(.Up)
+    assert approx_app(a.doc.pan_x(), 30.0)
+    assert approx_app(a.doc.pan_y(), 20.0)
+
+    a.handle(.Context { id: 2u64 })
+    assert approx_app(a.doc.pan_x(), 0.0)
+    assert approx_app(a.doc.pan_y(), 0.0)
+    a.handle(.Context { id: 1u64 })
+    assert approx_app(a.doc.pan_x(), 30.0)
+    assert approx_app(a.doc.pan_y(), 20.0)
 }
 
 test "Pen, Eraser, Clear and Color messages update the right state" {
@@ -98,7 +175,7 @@ test "undo during an active gesture keeps the overlay interactive" {
     let a = App.new()
     a.handle(.ToggleMode)
     add_dot(mut a, 0.0, 0.0)
-    a.handle(.Down { x: 10.0, y: 10.0, t: 0u64, pressure: .None })
+    a.handle(.Down { x: 10.0, y: 10.0, t: 0u64, pressure: .None, pen: no_pen() })
     assert a.doc.stroke_count() == 2u64
     a.handle(.Undo)
     assert a.doc.stroke_count() == 1u64

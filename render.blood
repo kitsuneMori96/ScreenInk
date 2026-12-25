@@ -3,22 +3,28 @@ namespace screenink
 // Rendering adapter: turns one canvas page of the ink document into canvas line segments. All
 // page packing policy (budget, stride) lives in `ink.blood`; this file only walks the points.
 
-/// Paints the strokes of `page` into a single canvas context. `plan_pages` guarantees the page
-/// fits `PAGE_SEGMENT_BUDGET` ink segments; each segment is drawn twice (outline + ink), so the
-/// canvas receives at most `2 * PAGE_SEGMENT_BUDGET` strokes (below the hard limit of 256).
+/// Paints the strokes of `page` into a single canvas context. Stroke points are in world
+/// coordinates; the document's pan offset is applied here so the HUD and input overlay stay in
+/// screen coordinates. `plan_pages` guarantees the page fits `PAGE_SEGMENT_BUDGET` ink
+/// segments; each segment is drawn twice (outline + ink), so the canvas receives at most
+/// `2 * PAGE_SEGMENT_BUDGET` strokes (below the hard limit of 256).
 pub fn paint_page(d: InkDoc, page: InkPage, mut c: ui.canvas.Ctx) {
+    let px = d.pan_x()
+    let py = d.pan_y()
     let i = page.start
     while i < page.end {
-        paint_stroke(d.strokes[i], page.stride, mut c)
+        paint_stroke(d.strokes[i], page.stride, px, py, mut c)
         i += 1u64
     }
 }
 
 /// Draws the sample points at indices 0, stride, 2*stride, ... and always closes on the last
-/// recorded point. Each stroke is painted in two passes (all outlines of the stroke, then all
-/// colored segments) so the dark halo sits under the whole stroke without outline caps blobbing
-/// over the previous segment's ink. A single-point stroke is a tap dot.
-priv fn paint_stroke(st: Stroke, stride: u64, mut c: ui.canvas.Ctx) {
+/// recorded point. Each pair of consecutive samples is drawn as a Catmull-Rom-style quadratic
+/// curve (single canvas stroke, so pagination budget is unchanged) to remove polyline corners.
+/// Each stroke is painted in two passes (all outlines of the stroke, then all colored segments)
+/// so the dark halo sits under the whole stroke without outline caps blobbing over the previous
+/// segment's ink. A single-point stroke is a tap dot.
+priv fn paint_stroke(st: Stroke, stride: u64, px: f32, py: f32, mut c: ui.canvas.Ctx) {
     let n = st.pts.len()
     if n == 0u64 {
         return
@@ -27,10 +33,13 @@ priv fn paint_stroke(st: Stroke, stride: u64, mut c: ui.canvas.Ctx) {
     let outline = ink_outline_color()
     if n == 1u64 {
         let p = st.pts[0]
+        let x = p.x + px
+        let y = p.y + py
         // A near-zero segment with round caps renders as a filled dot.
-        let q = Ink { x: p.x + 0.02, y: p.y, w: p.w }
-        paint_segment(mut c, p, q, col, outline, false)
-        paint_segment(mut c, p, q, col, outline, true)
+        let a = Ink { x, y, w: p.w }
+        let q = Ink { x: x + 0.02, y, w: p.w }
+        paint_segment(mut c, a, q, col, outline, false)
+        paint_segment(mut c, a, q, col, outline, true)
         return
     }
     let last_i = n - 1u64
@@ -38,21 +47,71 @@ priv fn paint_stroke(st: Stroke, stride: u64, mut c: ui.canvas.Ctx) {
     while pass < 2u64 {
         let color_pass = pass == 1u64
         let i: u64 = 0u64
-        let prev = st.pts[0]
+        let prev_i: u64 = 0u64
+        let cur_i: u64 = 0u64
         while i < last_i {
             let next_i = i + stride
-            let cur_i = if next_i < last_i { next_i } else { last_i }
-            let cur = st.pts[cur_i]
-            paint_segment(mut c, prev, cur, col, outline, color_pass)
-            prev = cur
-            i = cur_i
+            let b_i = if next_i < last_i { next_i } else { last_i }
+            let after_i = b_i + stride
+            let c_i = if after_i < last_i { after_i } else { last_i }
+            let p_prev = st.pts[prev_i]
+            let p_a = st.pts[cur_i]
+            let p_b = st.pts[b_i]
+            let p_c = st.pts[c_i]
+            // Screen coordinates of the four samples around this segment.
+            let prx = p_prev.x + px
+            let pry = p_prev.y + py
+            let ax = p_a.x + px
+            let ay = p_a.y + py
+            let bx = p_b.x + px
+            let by = p_b.y + py
+            let cx = p_c.x + px
+            let cy = p_c.y + py
+            // Uniform Catmull-Rom tangents converted to one quadratic control point.
+            let c1x = ax + (bx - prx) / 6.0
+            let c1y = ay + (by - pry) / 6.0
+            let c2x = bx - (cx - ax) / 6.0
+            let c2y = by - (cy - ay) / 6.0
+            let qx = (3.0 * (c1x + c2x) - (ax + bx)) * 0.25
+            let qy = (3.0 * (c1y + c2y) - (ay + by)) * 0.25
+            let w = (p_a.w + p_b.w) * 0.5
+            paint_curve(mut c, ax, ay, qx, qy, bx, by, w, col, outline, color_pass)
+            prev_i = cur_i
+            cur_i = b_i
+            i = b_i
         }
         pass += 1u64
     }
 }
 
-/// Draws one segment: the dark outline when `color_pass` is false, the colored ink when true.
-/// Width is the mean of the two endpoints; both layers use round caps/joins.
+/// Draws one smooth segment: the dark outline when `color_pass` is false, the colored ink when
+/// true. `quad_bezier` emits exactly one canvas stroke, preserving the page segment budget.
+priv fn paint_curve(
+    mut c: ui.canvas.Ctx,
+    ax: f32,
+    ay: f32,
+    qx: f32,
+    qy: f32,
+    bx: f32,
+    by: f32,
+    w: f32,
+    col: ui.Color,
+    outline: ui.Color,
+    color_pass: bool,
+) {
+    let p0 = ui.canvas.Pt.new(ax, ay)
+    let ctrl = ui.canvas.Pt.new(qx, qy)
+    let p1 = ui.canvas.Pt.new(bx, by)
+    if color_pass {
+        c.quad_bezier(p0, ctrl, p1, ui.canvas.StrokeStyle { width: w, ink: col, caps: ui.CAP_ROUND })
+    } else {
+        c.quad_bezier(p0, ctrl, p1, ui.canvas.StrokeStyle { width: w + STROKE_OUTLINE_PAD * 2.0, ink: outline, caps: ui.CAP_ROUND })
+    }
+}
+
+/// Draws one straight segment (used for a single-point tap dot): the dark outline when
+/// `color_pass` is false, the colored ink when true. Width is the mean of the two endpoints;
+/// both layers use round caps/joins.
 priv fn paint_segment(mut c: ui.canvas.Ctx, a: Ink, b: Ink, col: ui.Color, outline: ui.Color, color_pass: bool) {
     let w = (a.w + b.w) * 0.5
     let p0 = ui.canvas.Pt.new(a.x, a.y)

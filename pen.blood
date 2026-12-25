@@ -8,7 +8,13 @@ extern service PenWin {
     fn attach(host: u64) -> i32 = "screenink_pen_attach"
     fn detach() = "screenink_pen_detach"
     fn pressure_at(t_ns: u64) -> i32 = "screenink_pen_pressure_at"
+    fn flags_at(t_ns: u64) -> i32 = "screenink_pen_flags_at"
 }
+
+/// Event flag bit set while the pen's eraser side button is held.
+pub const PEN_EVENT_ERASER: i32 = 1i32
+/// Event flag bit set while the pen's pan side button is held.
+pub const PEN_EVENT_PAN: i32 = 2i32
 
 /// Converts the raw shim result into normalized pressure `0.0..=1.0`. Negative values mean
 /// "no pressure pen for this sample" (mouse input, hover, or a digitizer without pressure).
@@ -18,6 +24,19 @@ pub fn normalize_pressure(raw: i32) -> Option<f32> {
     }
     let clamped = if raw > PEN_PRESSURE_RAW_MAX { PEN_PRESSURE_RAW_MAX } else { raw }
     .Some(clamped.to_f32() / PEN_PRESSURE_RAW_MAX.to_f32())
+}
+
+/// Decodes the shim's event flag bitmask into side-button state.
+pub fn decode_pen_mods(raw: i32) -> PenMods {
+    PenMods {
+        eraser: (raw & PEN_EVENT_ERASER) != 0i32,
+        pan: (raw & PEN_EVENT_PAN) != 0i32,
+    }
+}
+
+/// Side-button state attached to the translated pen event with timestamp `t_ns`.
+pub fn pen_mods_at(t_ns: u64) -> PenMods needs { PenWin } {
+    decode_pen_mods(PenWin.flags_at(t_ns))
 }
 
 /// Installs the pressure subclass on the overlay window that belongs to `host` (the opaque

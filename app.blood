@@ -4,9 +4,18 @@ namespace screenink
 @derive(Copy, Eq, Show)
 pub struct Win {}
 
-/// Every user-visible action. Pointer messages carry logical canvas coordinates, the host
-/// timestamp in nanoseconds and normalized stylus pressure (`Some(0.0..=1.0)`) when a pressure
-/// pen produced the event; everything else is a direct command from a key or toolbar button.
+/// Pen side buttons reported with one pointer event: the first side button temporarily holds
+/// the eraser, the second side button drags the canvas.
+@derive(Copy, Eq, Show)
+pub struct PenMods {
+    pub eraser: bool = false
+    pub pan: bool = false
+}
+
+/// Every user-visible action. Pointer messages carry logical screen coordinates, the host
+/// timestamp in nanoseconds, normalized stylus pressure (`Some(0.0..=1.0)`) when a pressure
+/// pen produced the event and the pen side-button state matched to that event; everything else
+/// is a direct command from a key or toolbar button.
 @derive(Copy, Eq, Show)
 pub enum Msg {
     ToggleMode
@@ -20,8 +29,8 @@ pub enum Msg {
     /// Step the pen thickness preset one notch thinner / thicker (clamped at the ends).
     SizeSmaller
     SizeLarger
-    Down { x: f32, y: f32, t: u64, pressure: Option<f32> }
-    Move { x: f32, y: f32, t: u64, pressure: Option<f32> }
+    Down { x: f32, y: f32, t: u64, pressure: Option<f32>, pen: PenMods }
+    Move { x: f32, y: f32, t: u64, pressure: Option<f32>, pen: PenMods }
     Up
     /// Foreground page/window changed to `id` (0 means unknown and is ignored).
     Context { id: u64 }
@@ -83,8 +92,22 @@ pub fn App.handle(mut a: App, move msg: Msg) {
             let next = pen_size_larger(a.doc.size())
             a.doc.set_size(next)
         }
-        .Down { x, y, t, pressure } => a.doc.pointer_down(x, y, t, pressure),
-        .Move { x, y, t, pressure } => a.doc.pointer_move(x, y, t, pressure),
+        .Down { x, y, t, pressure, pen } => {
+            a.doc.set_pen_eraser(pen.eraser)
+            if pen.pan {
+                a.doc.pan_begin(x, y)
+            } else {
+                a.doc.pointer_down(x, y, t, pressure)
+            }
+        }
+        .Move { x, y, t, pressure, pen } => {
+            a.doc.set_pen_eraser(pen.eraser)
+            if a.doc.is_panning() {
+                a.doc.pan_to(x, y)
+            } else {
+                a.doc.pointer_move(x, y, t, pressure)
+            }
+        }
         .Up => a.doc.pointer_up(),
         .Context { id } => a.switch_page(id),
         .PageTick => {}

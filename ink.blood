@@ -56,26 +56,36 @@ pub enum History {
     ClearBack
 }
 
-/// A page's full ink state: what stays on the page and what undo/redo can still reach. The
-/// active brush (tool, color, pen size) is global and deliberately not part of this snapshot.
+/// A page's full ink state: what stays on the page, what undo/redo can still reach, and the
+/// page's viewport pan offset (so ink stays in the same screen position when returning to the
+/// page). The active brush (tool, color, pen size) is global and deliberately not part of this
+/// snapshot.
 pub struct PageInk {
     pub strokes: Vec<Stroke>
     pub undo: Vec<History>
     pub redo: Vec<History>
+    pub pan_x: f32 = 0.0
+    pub pan_y: f32 = 0.0
 }
 
 /// An empty page snapshot.
 pub fn PageInk.empty() -> PageInk {
-    PageInk { strokes: [], undo: [], redo: [] }
+    PageInk { strokes: [], undo: [], redo: [], pan_x: 0.0, pan_y: 0.0 }
 }
 
-/// Whether this snapshot holds anything worth remembering (ink or undo/redo history).
+/// Whether this snapshot holds anything worth remembering (ink, undo/redo history or a
+/// non-zero viewport pan, so panning a still-blank page also survives a page switch).
 pub fn PageInk.has_content(p: PageInk) -> bool {
-    p.strokes.len() > 0u64 || p.undo.len() > 0u64 || p.redo.len() > 0u64
+    p.strokes.len() > 0u64
+        || p.undo.len() > 0u64
+        || p.redo.len() > 0u64
+        || p.pan_x != 0.0
+        || p.pan_y != 0.0
 }
 
 /// The ink document plus the in-progress pointer gesture. Erasing removes whole strokes that
-/// come within `ERASER_RADIUS` of the pointer; strokes are never split.
+/// come within `ERASER_RADIUS` of the pointer; strokes are never split. Stroke points are stored
+/// in canvas/world coordinates; the screen position is `world + (pan_x, pan_y)`.
 pub struct InkDoc {
     pub strokes: Vec<Stroke> = []
     priv tool: Tool = .Pen
@@ -87,6 +97,14 @@ pub struct InkDoc {
     priv last_x: f32 = 0.0
     priv last_y: f32 = 0.0
     priv last_t: u64 = 0u64
+    priv pen_eraser: bool = false
+    priv pan_x: f32 = 0.0
+    priv pan_y: f32 = 0.0
+    priv panning: bool = false
+    priv pan_last_x: f32 = 0.0
+    priv pan_last_y: f32 = 0.0
+    priv pressure: f32 = 0.0
+    priv has_pressure: bool = false
 }
 
 /// Empty document with the pen selected.
@@ -94,9 +112,38 @@ pub fn InkDoc.new() -> InkDoc {
     InkDoc {}
 }
 
-/// Current tool.
+/// Effective drawing tool. Holding the pen's eraser side button temporarily overrides the
+/// selected tool without changing the global pen/eraser choice.
 pub fn InkDoc.tool(d: InkDoc) -> Tool {
-    d.tool
+    if d.is_pen_eraser_held() { .Eraser } else { d.tool }
+}
+
+/// Whether the pen's eraser side button is currently held.
+pub fn InkDoc.is_pen_eraser_held(d: InkDoc) -> bool {
+    d.pen_eraser
+}
+
+/// Updates the temporary eraser override from the pen side button. Changing it mid-gesture
+/// ends that gesture so the next press starts with the new tool.
+pub fn InkDoc.set_pen_eraser(mut d: InkDoc, held: bool) {
+    if d.pen_eraser != held {
+        d.pen_eraser = held
+        d.drawing = false
+    }
+}
+
+/// Current viewport pan offset in logical pixels.
+pub fn InkDoc.pan_x(d: InkDoc) -> f32 {
+    d.pan_x
+}
+
+pub fn InkDoc.pan_y(d: InkDoc) -> f32 {
+    d.pan_y
+}
+
+/// Whether a pan gesture is in progress.
+pub fn InkDoc.is_panning(d: InkDoc) -> bool {
+    d.panning
 }
 
 /// Current palette id.
@@ -183,10 +230,9 @@ pub fn width_for_speed(size: PenSize, speed_px_per_ms: f32) -> f32 {
     }
 }
 
-/// Maps normalized stylus pressure (`0.0..=1.0`, clamped) linearly to the current preset's
-/// width range: light touches are thin, full pressure is thick.
-pub fn width_for_pressure(size: PenSize, pressure: f32) -> f32 {
-    let (lo, hi) = pen_width_bounds(size)
+/// Shapes normalized stylus pressure (`0.0..=1.0`, clamped) for width mapping: removes the
+/// contact dead zone and applies `PEN_PRESSURE_GAMMA` so light pressure keeps finer control.
+pub fn pressure_curve(pressure: f32) -> f32 {
     let p = if pressure < 0.0 {
         0.0
     } else if pressure > 1.0 {
@@ -194,7 +240,35 @@ pub fn width_for_pressure(size: PenSize, pressure: f32) -> f32 {
     } else {
         pressure
     }
-    lo + (hi - lo) * p
+    let dead = PEN_PRESSURE_DEADZONE
+    let u = if p <= dead { 0.0 } else { (p - dead) / (1.0 - dead) }
+    std.f32.pow(u, PEN_PRESSURE_GAMMA)
+}
+
+/// Exponentially smooths raw normalized pressure across successive pen samples.
+pub fn smooth_pressure(prev: f32, next: f32) -> f32 {
+    let a = if prev < 0.0 {
+        0.0
+    } else if prev > 1.0 {
+        1.0
+    } else {
+        prev
+    }
+    let b = if next < 0.0 {
+        0.0
+    } else if next > 1.0 {
+        1.0
+    } else {
+        next
+    }
+    a + PEN_PRESSURE_SMOOTHING * (b - a)
+}
+
+/// Maps shaped stylus pressure to the current preset's width range: light touches are thin,
+/// full pressure is thick.
+pub fn width_for_pressure(size: PenSize, pressure: f32) -> f32 {
+    let (lo, hi) = pen_width_bounds(size)
+    lo + (hi - lo) * pressure_curve(pressure)
 }
 
 /// Segments a stroke of `point_count` points produces when sampled every `stride` points:
@@ -294,29 +368,40 @@ pub fn InkDoc.set_size(mut d: InkDoc, size: PenSize) {
     d.tool = .Pen
 }
 
-/// Moves the page's strokes and history out into a `PageInk` snapshot, leaving the document
-/// empty; the global brush (tool, color, size) stays on the document.
+/// Moves the page's strokes, history and viewport pan out into a `PageInk` snapshot, leaving
+/// the document empty; the global brush (tool, color, size) stays on the document.
 pub fn InkDoc.take_page(mut d: InkDoc) -> PageInk {
     d.drawing = false
-    PageInk {
+    d.panning = false
+    let page = PageInk {
         strokes: std.mem.take(mut d.strokes)
         undo: std.mem.take(mut d.undo)
         redo: std.mem.take(mut d.redo)
+        pan_x: d.pan_x
+        pan_y: d.pan_y
     }
+    d.pan_x = 0.0
+    d.pan_y = 0.0
+    page
 }
 
-/// Replaces the page's strokes and history with `page`; the global brush is untouched.
+/// Replaces the page's strokes, history and viewport pan with `page`; the global brush is
+/// untouched.
 pub fn InkDoc.put_page(mut d: InkDoc, move page: PageInk) {
     d.strokes = page.strokes
     d.undo = page.undo
     d.redo = page.redo
+    d.pan_x = page.pan_x
+    d.pan_y = page.pan_y
     d.drawing = false
+    d.panning = false
 }
 
 /// Removes every stroke as one undoable step and stops the current gesture. Clearing an empty
 /// page is a no-op and keeps existing history.
 pub fn InkDoc.clear(mut d: InkDoc) {
     d.drawing = false
+    d.panning = false
     if d.strokes.len() > 0u64 {
         let strokes = std.mem.take(mut d.strokes)
         d.push_undo(.Clear { strokes })
@@ -326,6 +411,7 @@ pub fn InkDoc.clear(mut d: InkDoc) {
 /// Reverts the most recent step (pen stroke, eraser pass or clear) and stops the gesture.
 pub fn InkDoc.undo(mut d: InkDoc) {
     d.drawing = false
+    d.panning = false
     let entry = pop_history(mut d.undo)
     if move entry is .Some(e) {
         match move e {
@@ -364,6 +450,7 @@ pub fn InkDoc.undo(mut d: InkDoc) {
 /// Replays the most recently undone step and stops the gesture.
 pub fn InkDoc.redo(mut d: InkDoc) {
     d.drawing = false
+    d.panning = false
     let entry = pop_history(mut d.redo)
     if move entry is .Some(e) {
         match move e {
@@ -392,49 +479,83 @@ pub fn InkDoc.redo(mut d: InkDoc) {
     }
 }
 
-/// Left button pressed / pointer touched at `(x, y)` at timestamp `t` (nanoseconds).
+/// Starts a canvas pan gesture at screen position `(x, y)`. Any active pen/eraser gesture is
+/// ended first; the pan offset changes only as the pointer moves.
+pub fn InkDoc.pan_begin(mut d: InkDoc, x: f32, y: f32) {
+    d.drawing = false
+    d.panning = true
+    d.pan_last_x = x
+    d.pan_last_y = y
+}
+
+/// Drags the canvas with the pointer: ink moves by the pointer delta on screen.
+pub fn InkDoc.pan_to(mut d: InkDoc, x: f32, y: f32) {
+    if !d.panning {
+        return
+    }
+    d.pan_x += x - d.pan_last_x
+    d.pan_y += y - d.pan_last_y
+    d.pan_last_x = x
+    d.pan_last_y = y
+}
+
+/// Left button pressed / pointer touched at screen `(x, y)` at timestamp `t` (nanoseconds).
 /// `pressure` is normalized stylus pressure (`Some(0.0..=1.0)`) or `None` for mouse input.
 /// Pen: starts a new stroke with one point (and remembers an undo step). Eraser: removes
-/// strokes under the pointer.
+/// strokes under the pointer. Points are recorded in canvas/world coordinates, so their screen
+/// position is `world + pan`.
 pub fn InkDoc.pointer_down(mut d: InkDoc, x: f32, y: f32, t: u64, pressure: Option<f32>) {
+    let wx = x - d.pan_x
+    let wy = y - d.pan_y
     d.drawing = true
-    d.last_x = x
-    d.last_y = y
+    d.panning = false
+    d.last_x = wx
+    d.last_y = wy
     d.last_t = t
     if d.tool() is .Eraser {
-        d.erase_at(x, y)
+        d.erase_at(wx, wy)
     } else {
         d.push_undo(.Stroke)
         let size = d.size()
         // Mouse presses keep the preset's slow-stroke width; a pen starts from its pressure.
-        let w = if pressure is .Some(p) { width_for_pressure(size, p) } else { pen_width_base(size) }
+        let w = if pressure is .Some(p) {
+            d.pressure = smooth_pressure(p, p)
+            d.has_pressure = true
+            width_for_pressure(size, d.pressure)
+        } else {
+            d.has_pressure = false
+            pen_width_base(size)
+        }
         let pts: Vec<Ink> = []
-        pts.push(Ink { x, y, w })
+        pts.push(Ink { x: wx, y: wy, w })
         d.strokes.push(Stroke { ink: d.ink(), pts })
     }
 }
 
-/// Pointer moved to `(x, y)` at timestamp `t` while pressed. `pressure` follows the same
-/// convention as `pointer_down`; `None` falls back to speed-based width.
+/// Pointer moved to screen `(x, y)` at timestamp `t` while pressed. `pressure` follows the
+/// same convention as `pointer_down`; `None` falls back to speed-based width.
 pub fn InkDoc.pointer_move(mut d: InkDoc, x: f32, y: f32, t: u64, pressure: Option<f32>) {
     if !d.is_drawing() {
         return
     }
+    let wx = x - d.pan_x
+    let wy = y - d.pan_y
     if d.tool() is .Eraser {
-        d.erase_at(x, y)
+        d.erase_at(wx, wy)
     } else {
-        d.extend_pen(x, y, t, pressure)
+        d.extend_pen(wx, wy, t, pressure)
     }
 }
 
-/// Releases the pointer; the current gesture ends.
+/// Releases the pointer; the current pen/eraser or pan gesture ends.
 pub fn InkDoc.pointer_up(mut d: InkDoc) {
     d.drawing = false
+    d.panning = false
 }
 
 /// Appends a point to the active pen stroke if the pointer moved at least
-/// `POINT_MIN_DISTANCE`. Pen pressure drives width when present; otherwise width follows the
-/// time since the previous accepted point (mouse speed simulation).
+/// `POINT_MIN_DISTANCE`. Pen pressure drives width when present (smoothed across samples);
+/// otherwise width follows the time since the previous accepted point (mouse speed simulation).
 fn InkDoc.extend_pen(mut d: InkDoc, x: f32, y: f32, t: u64, pressure: Option<f32>) {
     let dx = x - d.last_x
     let dy = y - d.last_y
@@ -447,7 +568,18 @@ fn InkDoc.extend_pen(mut d: InkDoc, x: f32, y: f32, t: u64, pressure: Option<f32
     let dt_ms = dt_ns.to_f32() / 1000000.0
     let speed: f32 = if dt_ms > 0.0 { dist / dt_ms } else { 0.0 }
     let size = d.size()
-    let w = if pressure is .Some(p) { width_for_pressure(size, p) } else { width_for_speed(size, speed) }
+    let w = if pressure is .Some(p) {
+        if d.has_pressure {
+            d.pressure = smooth_pressure(d.pressure, p)
+        } else {
+            d.pressure = smooth_pressure(p, p)
+            d.has_pressure = true
+        }
+        width_for_pressure(size, d.pressure)
+    } else {
+        d.has_pressure = false
+        width_for_speed(size, speed)
+    }
     let n = d.strokes.len()
     if n > 0u64 {
         d.strokes[n - 1u64].pts.push(Ink { x, y, w })

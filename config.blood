@@ -18,25 +18,36 @@ pub const SCREEN_H: f32 = 864.0
 pub const PAGE_SEGMENT_BUDGET: u64 = 120u64
 
 /// Pen thickness presets in logical pixels: thin / medium / thick (default thin). A pressure
-/// pen maps normalized pressure linearly across each preset's `MIN..=MAX` range (light touches
+/// pen maps shaped normalized pressure across each preset's `MIN..=MAX` range (light touches
 /// at `MIN`, full pressure at `MAX`); mouse input falls back to speed (`BASE` at rest, thinner
 /// when moving fast, clamped to the same range). Outlines keep thin ink readable on white
-/// slides and dark videos alike.
-pub const PEN_WIDTH_THIN_MIN: f32 = 1.3
-pub const PEN_WIDTH_THIN_BASE: f32 = 3.0
-pub const PEN_WIDTH_THIN_MAX: f32 = 4.6
-pub const PEN_WIDTH_MEDIUM_MIN: f32 = 2.2
-pub const PEN_WIDTH_MEDIUM_BASE: f32 = 5.5
-pub const PEN_WIDTH_MEDIUM_MAX: f32 = 8.4
-pub const PEN_WIDTH_THICK_MIN: f32 = 3.4
-pub const PEN_WIDTH_THICK_BASE: f32 = 9.0
-pub const PEN_WIDTH_THICK_MAX: f32 = 13.5
+/// slides and dark videos alike. Widths are deliberately slim so handwriting stays fine on a
+/// 125% DPI screen where every logical pixel becomes 1.25 physical pixels.
+pub const PEN_WIDTH_THIN_MIN: f32 = 0.9
+pub const PEN_WIDTH_THIN_BASE: f32 = 2.2
+pub const PEN_WIDTH_THIN_MAX: f32 = 3.4
+pub const PEN_WIDTH_MEDIUM_MIN: f32 = 1.6
+pub const PEN_WIDTH_MEDIUM_BASE: f32 = 4.1
+pub const PEN_WIDTH_MEDIUM_MAX: f32 = 6.4
+pub const PEN_WIDTH_THICK_MIN: f32 = 2.6
+pub const PEN_WIDTH_THICK_BASE: f32 = 6.8
+pub const PEN_WIDTH_THICK_MAX: f32 = 10.4
 /// Speed falloff at the medium preset (logical px per ms); scaled with each preset's base.
 pub const PEN_SPEED_FALLOFF: f32 = 1.1
 
 /// Extra half-width (logical px) added around a stroke for its dark outline: the outline is
 /// painted at `w + 2 * STROKE_OUTLINE_PAD` underneath the colored stroke.
-pub const STROKE_OUTLINE_PAD: f32 = 1.3
+pub const STROKE_OUTLINE_PAD: f32 = 1.0
+
+/// Stylus pressure shaping (applied after normalizing raw Win32 pressure to `0.0..=1.0`).
+/// Windows Ink reports `POINTER_PEN_INFO.pressure` normalized to `0..=1024` even when the
+/// tablet samples 8192 levels in hardware; these constants make that range feel smooth and
+/// give more control over light touches. `DEADZONE` removes contact noise, `GAMMA > 1` keeps
+/// low pressure finer, and `SMOOTHING` is the weight of the newest pressure sample in the
+/// exponential moving average used while drawing (`1.0` disables smoothing).
+pub const PEN_PRESSURE_DEADZONE: f32 = 0.015
+pub const PEN_PRESSURE_GAMMA: f32 = 1.25
+pub const PEN_PRESSURE_SMOOTHING: f32 = 0.65
 
 /// Maximum number of undo steps kept per page (oldest steps are dropped).
 pub const UNDO_LIMIT: u64 = 64u64
