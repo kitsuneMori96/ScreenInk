@@ -9,6 +9,17 @@ priv fn approx_view(got: f32, want: f32) -> bool {
     d < 0.0001 && d > -0.0001
 }
 
+test "overlay leaves the bottom logical pixel outside its window at creation" {
+    let spec = overlay_spec()
+    match spec.kind {
+        .OverlayHud { size, origin: _, ignores_mouse: _, visible: _ } => {
+            assert approx_view(size.h, 863.0)
+            assert approx_view(size.w, 1536.0)
+        }
+        _ => assert false
+    }
+}
+
 test "hud_bounds includes the capsule padding, 18 gaps and the hit margin" {
     let children_w = HUD_BTN_W * 2.0
         + HUD_DIVIDER_W

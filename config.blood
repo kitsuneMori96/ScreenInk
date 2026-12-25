@@ -9,7 +9,9 @@ pub const WINDOW_TITLE: str = "ScreenInk"
 /// Logical size the overlay covers. The primary screen is 1536x864 today; sizing from the real
 /// display (and multi-monitor) is tracked in docs/ROADMAP.md.
 pub const SCREEN_W: f32 = 1536.0
-pub const SCREEN_H: f32 = 864.0
+// Leave one logical pixel clear from the first ShowWindow. A monitor-sized popup
+// can cause Explorer to drop the taskbar behind maximized applications.
+pub const SCREEN_H: f32 = 863.0
 
 /// Ink segments one canvas page may emit; every segment is painted twice (dark outline + ink),
 /// so `2 * PAGE_SEGMENT_BUDGET = 240` canvas strokes fits `ui.canvas.CTX_STROKES = 256` with a
