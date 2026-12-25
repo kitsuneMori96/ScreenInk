@@ -23,31 +23,32 @@ pub const PAGE_SEGMENT_BUDGET: u64 = 120u64
 /// when moving fast, clamped to the same range). Outlines keep thin ink readable on white
 /// slides and dark videos alike. Widths are deliberately slim so handwriting stays fine on a
 /// 125% DPI screen where every logical pixel becomes 1.25 physical pixels.
-pub const PEN_WIDTH_THIN_MIN: f32 = 0.9
-pub const PEN_WIDTH_THIN_BASE: f32 = 2.2
-pub const PEN_WIDTH_THIN_MAX: f32 = 3.4
-pub const PEN_WIDTH_MEDIUM_MIN: f32 = 1.6
-pub const PEN_WIDTH_MEDIUM_BASE: f32 = 4.1
-pub const PEN_WIDTH_MEDIUM_MAX: f32 = 6.4
-pub const PEN_WIDTH_THICK_MIN: f32 = 2.6
-pub const PEN_WIDTH_THICK_BASE: f32 = 6.8
-pub const PEN_WIDTH_THICK_MAX: f32 = 10.4
+pub const PEN_WIDTH_THIN_MIN: f32 = 0.35
+pub const PEN_WIDTH_THIN_BASE: f32 = 1.35
+pub const PEN_WIDTH_THIN_MAX: f32 = 2.6
+pub const PEN_WIDTH_MEDIUM_MIN: f32 = 0.6
+pub const PEN_WIDTH_MEDIUM_BASE: f32 = 2.3
+pub const PEN_WIDTH_MEDIUM_MAX: f32 = 4.6
+pub const PEN_WIDTH_THICK_MIN: f32 = 1.0
+pub const PEN_WIDTH_THICK_BASE: f32 = 3.8
+pub const PEN_WIDTH_THICK_MAX: f32 = 7.8
 /// Speed falloff at the medium preset (logical px per ms); scaled with each preset's base.
 pub const PEN_SPEED_FALLOFF: f32 = 1.1
 
 /// Extra half-width (logical px) added around a stroke for its dark outline: the outline is
-/// painted at `w + 2 * STROKE_OUTLINE_PAD` underneath the colored stroke.
-pub const STROKE_OUTLINE_PAD: f32 = 1.0
+/// painted at `w + 2 * STROKE_OUTLINE_PAD` underneath the colored stroke. Kept slim so the halo
+/// stays readable without inflating the stroke.
+pub const STROKE_OUTLINE_PAD: f32 = 0.5
 
 /// Stylus pressure shaping (applied after normalizing raw Win32 pressure to `0.0..=1.0`).
-/// Windows Ink reports `POINTER_PEN_INFO.pressure` normalized to `0..=1024` even when the
-/// tablet samples 8192 levels in hardware; these constants make that range feel smooth and
-/// give more control over light touches. `DEADZONE` removes contact noise, `GAMMA > 1` keeps
-/// low pressure finer, and `SMOOTHING` is the weight of the newest pressure sample in the
-/// exponential moving average used while drawing (`1.0` disables smoothing).
-pub const PEN_PRESSURE_DEADZONE: f32 = 0.015
-pub const PEN_PRESSURE_GAMMA: f32 = 1.25
-pub const PEN_PRESSURE_SMOOTHING: f32 = 0.65
+/// Windows Ink reports `POINTER_PEN_INFO.pressure` normalized to `0..=1024`; real writing on the
+/// Gaomon tablet stays mostly in the lower half of that range, so `GAMMA < 1` expands the useful
+/// mid-pressure region for clear thick/thin variation instead of compressing it near the bottom.
+/// `DEADZONE` removes contact noise and `SMOOTHING` is the weight of the newest pressure sample
+/// in the exponential moving average used while drawing (`1.0` disables smoothing).
+pub const PEN_PRESSURE_DEADZONE: f32 = 0.012
+pub const PEN_PRESSURE_GAMMA: f32 = 0.75
+pub const PEN_PRESSURE_SMOOTHING: f32 = 0.6
 
 /// Maximum number of undo steps kept per page (oldest steps are dropped).
 pub const UNDO_LIMIT: u64 = 64u64
@@ -57,7 +58,7 @@ pub const UNDO_LIMIT: u64 = 64u64
 pub const PEN_PRESSURE_RAW_MAX: i32 = 1024i32
 
 /// Pointer movement below this distance (logical px) is ignored to avoid dense duplicate points.
-pub const POINT_MIN_DISTANCE: f32 = 1.2
+pub const POINT_MIN_DISTANCE: f32 = 0.8
 
 /// Distance from an eraser pointer position within which a stroke is removed.
 pub const ERASER_RADIUS: f32 = 14.0
@@ -130,6 +131,8 @@ pub const HUD_DOT_SIZE: f32 = 28.0
 pub const HUD_SIZE_W: f32 = 24.0
 pub const HUD_DIVIDER_W: f32 = 1.0
 pub const HUD_DIVIDER_H: f32 = 20.0
+/// Extra logical margin around the HUD capsule for pen hit-testing (toolbar forwarding).
+pub const HUD_HIT_MARGIN: f32 = 4.0
 pub const HUD_STROKE_WIDTH: f32 = 1.8
 /// Radii (logical px) of the palette dots and the selected-color ring.
 pub const HUD_COLOR_DOT_R: f32 = 6.4

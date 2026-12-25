@@ -1,0 +1,38 @@
+namespace screenink
+
+// Pure view-geometry tests: the HUD hit rectangle must mirror the capsule layout in `view.blood`
+// (19 children, 18 gaps, padding, and the hit margin) so pen contacts over the toolbar never
+// start ink strokes.
+
+priv fn approx_view(got: f32, want: f32) -> bool {
+    let d = got - want
+    d < 0.0001 && d > -0.0001
+}
+
+test "hud_bounds includes the capsule padding, 18 gaps and the hit margin" {
+    let children_w = HUD_BTN_W * 2.0
+        + HUD_DIVIDER_W
+        + HUD_SIZE_W * 3.0
+        + HUD_DIVIDER_W
+        + HUD_DOT_SIZE * 6.0
+        + HUD_DIVIDER_W
+        + HUD_BTN_W * 3.0
+        + HUD_DIVIDER_W
+        + HUD_BTN_W
+    let capsule_w = children_w + HUD_GAP * 18.0 + HUD_PAD_X * 2.0
+    let capsule_h = HUD_BTN_H + HUD_PAD_Y * 2.0
+    let want_x0 = (SCREEN_W - capsule_w) * 0.5 - HUD_HIT_MARGIN
+    let want_x1 = want_x0 + capsule_w + HUD_HIT_MARGIN * 2.0
+    let want_y0 = HUD_TOP - HUD_HIT_MARGIN
+    let want_y1 = HUD_TOP + capsule_h + HUD_HIT_MARGIN
+
+    let (x0, y0, x1, y1) = hud_bounds()
+    assert approx_view(x0, want_x0)
+    assert approx_view(y0, want_y0)
+    assert approx_view(x1, want_x1)
+    assert approx_view(y1, want_y1)
+    // The capsule is centered horizontally and wider than tall.
+    assert x0 < SCREEN_W * 0.5 && x1 > SCREEN_W * 0.5
+    assert x1 - x0 > y1 - y0
+    assert x1 - x0 > children_w
+}

@@ -3,9 +3,32 @@ namespace screenink
 // View layer: projection of `App` into the retained UI tree. No application state is mutated
 // here; input handlers only translate events into `Msg` (which may read pen pressure).
 
+/// Logical screen-space rectangle `(x0, y0, x1, y1)` covered by the top-center HUD capsule (plus
+/// a small hit margin). Mirrors the capsule layout in `hud`; used by `main.blood` to route pen
+/// contacts over the toolbar to `ui` instead of ink.
+pub fn hud_bounds() -> (f32, f32, f32, f32) {
+    let children_w = HUD_BTN_W * 2.0
+        + HUD_DIVIDER_W
+        + HUD_SIZE_W * 3.0
+        + HUD_DIVIDER_W
+        + HUD_DOT_SIZE * 6.0
+        + HUD_DIVIDER_W
+        + HUD_BTN_W * 3.0
+        + HUD_DIVIDER_W
+        + HUD_BTN_W
+    // 19 children in the HUD row -> 18 gaps.
+    let capsule_w = children_w + HUD_GAP * 18.0 + HUD_PAD_X * 2.0
+    let capsule_h = HUD_BTN_H + HUD_PAD_Y * 2.0
+    let x0 = (SCREEN_W - capsule_w) * 0.5 - HUD_HIT_MARGIN
+    let x1 = x0 + capsule_w + HUD_HIT_MARGIN * 2.0
+    let y0 = HUD_TOP - HUD_HIT_MARGIN
+    let y1 = HUD_TOP + capsule_h + HUD_HIT_MARGIN
+    (x0, y0, x1, y1)
+}
+
 /// Top-level view: full-screen ink canvas, in-window shortcuts, and the top-center HUD capsule
 /// while drawing.
-pub fn draw(app: App, mut v: ui.View<Msg>) needs { PenWin } {
+pub fn draw(app: App, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { w: .Fixed(SCREEN_W), h: .Fixed(SCREEN_H) }, |mut v| {
         // One stacked full-screen canvas per `InkPage`: a canvas holds at most 256 segments, so
         // paging keeps every stroke at full detail instead of decimating the whole document.
@@ -100,7 +123,9 @@ priv fn hud(mut v: ui.View<Msg>, app: App) {
             align: .Center,
             style: capsule_style,
         }
-        v.row("hud", capsule_box, |mut v| {
+        {
+            let hud_group = v.open_row("hud", capsule_box)
+            defer v.end(move hud_group)
             let tool = app.doc.tool()
             let pen_on = tool is .Pen
             let eraser_on = tool is .Eraser
@@ -166,7 +191,10 @@ priv fn hud(mut v: ui.View<Msg>, app: App) {
             hud_button(mut v, "act-pass", HUD_BTN_W, regular_style, .ToggleMode, false, "Pass-through [Alt+Z]", |mut c| {
                 paint_icon_passthrough(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, hud_icon())
             })
-        })
+        }
+        // Swallow clicks and hover over the capsule (including gaps and padding) so they never
+        // reach the full-screen ink `on_input` handler; buttons still handle their own clicks.
+        v.on_input(|move _e| .Take)
     })
 }
 
@@ -182,7 +210,18 @@ priv fn hud_button(
     label: str,
     paint: |mut ui.canvas.Ctx| -> (),
 ) {
-    v.canvas_static_styled(key, ui.Size { w, h: HUD_BTN_H }, style, paint)
+    // `ui` does not paint `Style.bg`/`hover_bg`/`pressed_bg` on Spacer nodes (the inlined
+    // canvas node), so wrap the canvas in a styled fixed-size column that draws the button
+    // surface and carries the click route.
+    v.col(key, ui.Box {
+        w: .Fixed(w),
+        h: .Fixed(HUD_BTN_H),
+        align: .Center,
+        justify: .Center,
+        style: style,
+    }, |mut v| {
+        v.canvas_static("paint", ui.Size { w, h: HUD_BTN_H }, paint)
+    })
     v.on_click(move msg)
     let flags = if selected { ui.SELECTED } else { 0u8 }
     v.describe(flags, label)

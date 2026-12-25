@@ -560,14 +560,28 @@ fn InkDoc.extend_pen(mut d: InkDoc, x: f32, y: f32, t: u64, pressure: Option<f32
     let dx = x - d.last_x
     let dy = y - d.last_y
     let dist = std.f32.sqrt(dx * dx + dy * dy)
+    let size = d.size()
     if dist < POINT_MIN_DISTANCE {
+        // A pen resting in one spot still changes pressure (press-in or quick tap): keep the
+        // newest point's width in step instead of freezing it at the first contact pressure.
+        if pressure is .Some(p) {
+            let next = if d.has_pressure { smooth_pressure(d.pressure, p) } else { smooth_pressure(p, p) }
+            d.pressure = next
+            d.has_pressure = true
+            let n = d.strokes.len()
+            if n > 0u64 {
+                let k = d.strokes[n - 1u64].pts.len()
+                if k > 0u64 {
+                    d.strokes[n - 1u64].pts[k - 1u64].w = width_for_pressure(size, next)
+                }
+            }
+        }
         return
     }
     // Timestamps come from the host; a non-monotonic pair is treated as zero elapsed time.
     let dt_ns = if t > d.last_t { t - d.last_t } else { 0u64 }
     let dt_ms = dt_ns.to_f32() / 1000000.0
     let speed: f32 = if dt_ms > 0.0 { dist / dt_ms } else { 0.0 }
-    let size = d.size()
     let w = if pressure is .Some(p) {
         if d.has_pressure {
             d.pressure = smooth_pressure(d.pressure, p)

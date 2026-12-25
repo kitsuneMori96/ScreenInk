@@ -20,14 +20,15 @@
 - 新增分页上下文单测：切页/回切、工具与颜色跨页保持、撤销/清空只影响当前页、LRU 淘汰（共 33 个纯逻辑单测）
 - OneNote 风格顶部居中胶囊 HUD：深色石墨底 + 珊瑚红强调，图标化按钮（画笔/橡皮选中态、细/中/粗三档笔宽、6 色圆点选中圈、撤销/重做/清空、一键回穿透），无文字标签但 `describe` 提供无障碍名称与快捷键；窄胶囊避开底部字幕/备注
 - 按页撤销/重做历史（上限 64 步）：`History` 拥有被移走的笔画，清空、橡皮擦除、落笔都可撤销/重做；`PageInk` 切页时连同历史一起保存；新增 `Msg.Redo`、`Msg.Size`、`Msg.SizeSmaller`、`Msg.SizeLarger` 与 `Ctrl+Y`、`[`/`]` 快捷键
-- 三档笔宽（细 0.9–3.4 / 中 1.6–6.4 / 粗 2.6–10.4 逻辑像素，默认细）：压感经死区 + `gamma 1.25` + EMA 平滑后映射到当前档位范围，鼠标速度回退按档位缩放；选择档位或颜色都会切回画笔
-- 笔迹深色描边：每段先画 `STROKE_OUTLINE_PAD = 1.0` 的深色外描边再画本色，白底 PPT 与深色视频上都清晰；单点笔迹画成圆点；相邻采样点用 Catmull-Rom 切线的二次贝塞尔连接（每段仍一条画布线段）
+- 三档笔宽（细 `0.35–2.6` / 中 `0.6–4.6` / 粗 `1.0–7.8` 逻辑像素，默认细，比上一版更细且粗细跨度更大）：压感经死区 `0.012` + `gamma 0.75` + EMA `0.6` 平滑后映射到当前档位范围，笔尖静止/点按加压也会更新当前点宽度；鼠标速度回退按档位缩放；选择档位或颜色都会切回画笔
+- 笔迹深色描边：每段先画 `STROKE_OUTLINE_PAD = 0.5` 的深色外描边再画本色，白底 PPT 与深色视频上都清晰；单点笔迹画成圆点；相邻采样点用 Catmull-Rom 切线的二次贝塞尔连接（每段仍一条画布线段）
 - 新增 HUD/笔宽/历史单测：笔宽档位与映射、重做、清空撤销、橡皮撤销/重做、历史上限、页面快照保留历史、跨页历史恢复（共 41 个纯逻辑单测）
 - 书写模式快捷键热键化：`shortcut.blood` + `win/shortcut_win.c` 通过根包 FFI 在覆盖层窗口上直接 `RegisterHotKey`（id 10..23），仅在书写模式注册 `B`/`E`/`C`、`Ctrl+Z`/`Ctrl+Y`、`[`/`]`、`1`–`6`、`Esc`，切回穿透全部注销；覆盖层 `WS_EX_NOACTIVATE` 不抢键盘焦点，书写时单键不再漏给底层应用
 - 无重建切换模式：新增 `win/overlay_win.c`（`overlay.blood` 的 `OverlayWin` 服务）在现有覆盖层 HWND 上运行期增删 `WS_EX_LAYERED | WS_EX_TRANSPARENT`，`Alt+Z`/`Esc`/HUD 穿透按钮切换不再销毁/重建窗口，HWND、DComp/D3D12 表面、热键与压感/图标子类保持不变；实测往返约 3–14ms（旧版重建约 0.5s），`perf_probe` 测得进入 6.9–8.6ms、退出 8.9–9.3ms
-- 书写手感与侧键：压力添加接触死区 `0.015`、`gamma 1.25`、EMA 平滑 `0.65` 与非线性笔宽映射；`win/pen_win.c` 增加 `GetPointerPenInfoHistory` 合并历史回放与压力/侧键环形缓冲（512 项），`pen.blood` 增加 `flags_at` / `decode_pen_mods`，`Msg.Down/Move` 携带 `pen: PenMods`
-- 笔侧键：第一侧键（`SECONDBUTTON` 或仅 `PEN_FLAG_BARREL`/`PEN_FLAG_ERASER`）按住临时切换橡皮（不改全局工具选择），第二侧键（`THIRDBUTTON`）按住拖动平移画布；平移使用世界坐标 + `pan_x/pan_y`（输入减 pan、渲染加 pan、HUD 不动），`PageInk` 随页保存 pan（空白页平移也算有内容），两键同时按下平移优先
-- 新增压力曲线/平滑、临时橡皮、画布平移与世界坐标、`PageInk` pan、`App` 侧键橡皮/平移/切页记忆、`decode_pen_mods` 单测（共 50 个纯逻辑单测）；合成注入验证细档压力梯度核心约 2→4px、触摸拖拽不落墨、按住第一侧键可擦除整笔并恢复画笔，平移状态机用临时标志映射端到端验证（合成注入不支持 `THIRDBUTTON`）
+- 书写手感与侧键：压力添加接触死区 `0.012`、`gamma 0.75`、EMA 平滑 `0.6` 与非线性笔宽映射；`win/pen_win.c` 增加 `GetPointerPenInfoHistory` 合并历史回放，笔样本（逻辑坐标、原始压力、侧键标志、QPC 时间戳）写入 512 项无损事件队列，经 `ui_win_post_wake` 唤醒主循环每帧批量 drain；`pen.blood` 提供队列标量 FFI、`decode_pen_mods` 与 `set_pen_hud_rect`，`input.pen_event_msg` 逐样本生成 `Msg.Down/Move/Up`（携带 `pressure` 与 `pen: PenMods`）
+- 笔侧键：第一侧键（`SECONDBUTTON` 或仅 `PEN_FLAG_BARREL`/`PEN_FLAG_ERASER`）按住临时切换橡皮（不改全局工具选择）；第二侧键按住拖动平移画布——支持 `THIRDBUTTON` 的驱动立即平移，只报“零压力笔尖接触”的驱动（Gaomon）由状态机先缓冲 64 点，压力上升回放为落笔，零压持续 80ms 且位移 ≥ 6 逻辑像素转平移，短按不落墨不平移；平移使用世界坐标 + `pan_x/pan_y`（输入减 pan、渲染加 pan、HUD 不动），`PageInk` 随页保存 pan（空白页平移也算有内容），两键同时按下平移优先
+- HUD 笔操作与悬停反馈：`view.hud_bounds()`（胶囊布局 + `HUD_HIT_MARGIN`）下发给垫片，起始于 HUD 内的笔接触转发为左键消息操作按钮、笔悬停只转发 HUD 内移动；HUD 按钮改为外层带样式 `col` 承载底色/悬停/按下与点击、内层 `canvas_static` 自绘图标（`ui` 不给 `Spacer` 画按钮底色），胶囊 `row` 关闭后挂 `on_input(.Take)` 吞掉间隙/内边距事件
+- 新增压力曲线/平滑、静止加压宽度更新、临时橡皮、画布平移与世界坐标、`PageInk` pan、`App` 侧键橡皮/平移/切页记忆、`decode_pen_mods`、`hud_bounds` 布局契约单测（共 52 个纯逻辑单测）；合成注入验证压力坡度线变粗、正弦曲线无缺列、零压长按/快速拖动平移位移精确、零压短按与快速零压点按无副作用、正压快速点按可见、侧键临时橡皮擦除整笔、HUD 悬停/笔点按清空与选色、320 样本 burst 无缺列，`THIRDBUTTON` 平移走同一平移状态机
 
 ### Changed
 
@@ -37,8 +38,8 @@
 - 橡皮擦、工具判断、笔宽计算统一走 `InkDoc` 方法；`InkDoc.undo` 改用 `stroke_count()`
 - 反向时间戳（当前点时间早于上一点）按 0 间隔处理，避免无符号下溢
 - 笔宽改为“有笔压按压力曲线/EMA 映射到当前档位 `MIN..=MAX`，否则按速度模拟”；`InkDoc.pointer_down/pointer_move/extend_pen` 与 `Msg.Down/Move` 增加可选 `pressure` 参数，随后 `Msg.Down/Move` 再增加 `pen: PenMods`
-- 三档笔宽整体调细约 25–30%（`0.9–3.4 / 1.6–6.4 / 2.6–10.4`），描边 `STROKE_OUTLINE_PAD` 由 1.3 调到 1.0；`render.paint_stroke` 用 Catmull-Rom 切线的二次贝塞尔（`quad_bezier`）平滑，每段仍只发一条画布线段，分页预算不变；`paint_page` 应用画布 pan
-- 压感曲线常量集中到 `config.blood`（`PEN_PRESSURE_DEADZONE/GAMMA/SMOOTHING`）；`win/pen_win.c` 事件环形缓冲从 128 项扩到 512 项并同时记录压力与侧键标志
+- 三档笔宽整体调细为 `0.35–2.6 / 0.6–4.6 / 1.0–7.8`，描边 `STROKE_OUTLINE_PAD` 由 1.3 调到 0.5；`render.paint_stroke` 用 Catmull-Rom 切线的二次贝塞尔（`quad_bezier`）平滑，每段仍只发一条画布线段，分页预算不变；`paint_page` 应用画布 pan
+- 压感曲线常量集中到 `config.blood`（`PEN_PRESSURE_DEADZONE=0.012/GAMMA=0.75/SMOOTHING=0.6`，`POINT_MIN_DISTANCE=0.8`，新增 `HUD_HIT_MARGIN=4.0`）；笔输入从与时间戳配对的压力缓冲改为 512 项结构化无损队列，`main.blood` 每轮外层 drain 后只 `invalidate` 一次，鼠标 `canvas_reply` 不再附带笔压
 - 主循环改为窗口只创建一次：首轮挂接全局热键、书写快捷键、点击穿透样式、压感子类与图标，模式切换时就地切换样式与快捷键并 `invalidate` 重绘；`ToggleMode` 不再清零 `hot_handle`，退出时恢复原窗口过程
 - `package.blood` 增加根包 FFI 配置（编译 `win/pen_win.c`、`win/icon_win.c`、`win/page_win.c`、`win/shortcut_win.c`、`win/overlay_win.c` 并链接 `user32`）
 - 全局热键调整：切换主组合改为 `Alt+Z`（`Ctrl+Alt+D` 保留为备用），橡皮保留 `Ctrl+Shift+E` / `Ctrl+Alt+E`；工具栏标签改为 `Pass-through [Alt+Z]`、`Eraser [E / Ctrl+Alt+E]`，避开 Edge/Chrome 占用的 `Ctrl+Shift+D`
@@ -56,6 +57,9 @@
 - `WM_POINTERUP` 的 `pressure` 字段残留上一帧值，改为仅在 `penMask & PEN_MASK_PRESSURE` 时采信压力，避免抬笔被误判
 - 修复按住笔侧键（`PEN_FLAG_BARREL`/`SECONDBUTTON`）时 Windows 清除 `POINTER_FLAG_FIRSTBUTTON` 导致临时橡皮只显示光标不擦除的问题：笔尖接触改为判定 `INCONTACT` 且非 `PEN_FLAG_INVERTED`，历史回放同步放宽；合成注入实测按住侧键可擦除整笔
 - 修复侧键切换时正在进行的笔迹/平移跳变：侧键状态变化或平移开始当帧不回放旧合并历史样本，平移手势只回放带 `THIRDBUTTON` 的历史条目，松开侧键后发送悬停移动让临时橡皮/平移状态及时清除
+- 修复数位板书写“太粗、粗细变化不明显、跟手差、像拉着直线段端点写字”的问题：笔输入改走无损队列，不再被 `ui` inbox 合并或每事件触发一轮探测绘制；压力曲线改用 `gamma 0.75` 展开常用中低压力段、笔宽与描边整体调细、最小采样间距降到 0.8，并让静止/点按加压更新最新点宽度；`WM_POINTERUPDATE` 历史回放后若无可回放点或仍在零压待分类则补喂当前样本，避免压力提升晚一帧
+- 修复零压力接触的短按误落墨/误平移：零压短按与快速零压拖动/点按不产生笔迹也不移动画布；平移仅在持续 80ms 且位移 ≥ 6 逻辑像素后生效
+- 修复 HUD 按钮悬停/按下无底色反馈、胶囊间隙点击落到画布的问题：按钮表面改由带样式外层 `col` 承载，胶囊 `row` 显式结束作用域后挂 `on_input(.Take)`；`hud_bounds` 下发给垫片使笔点按 HUD 正常、笔在 HUD 上悬停有反馈、胶囊间隙不落墨；`WM_POINTERUP` 只在擦除侧键曾按住时才补发清除用的无压移动，普通点按不再产生多余移动事件与重绘
 
 ## [0.1.0] - 2026-12-24
 

@@ -10,6 +10,17 @@ namespace screenink
 // adapters (`register_hotkeys`, `apply_drawing_shortcuts`, `apply_overlay_mode`, `attach_pen`,
 // `attach_icon`, `current_page_id`).
 
+/// Publishes the HUD hit rectangle to the pen shim while drawing; disables toolbar forwarding in
+/// pass-through mode.
+priv fn sync_pen_hud_hit(interactive: bool) needs { PenWin } {
+    if interactive {
+        let (x0, y0, x1, y1) = hud_bounds()
+        set_pen_hud_rect(x0, y0, x1, y1)
+    } else {
+        set_pen_hud_rect(0.0, 0.0, 0.0, 0.0)
+    }
+}
+
 /// Process entry point. Returns 0 on a normal close, 2 if the overlay could not be opened.
 pub fn main() -> u8 {
     provide { ui.WindowHost, PenWin, IconWin, PageWin, ShortcutWin, OverlayWin } {
@@ -39,6 +50,7 @@ pub fn main() -> u8 {
                 apply_drawing_shortcuts(h, app.interactive)
                 apply_overlay_mode(h, app.interactive)
                 attach_pen(h)
+                sync_pen_hud_hit(app.interactive)
                 attach_icon(h)
                 let id = current_page_id(h)
                 if id != 0u64 {
@@ -52,7 +64,25 @@ pub fn main() -> u8 {
                 // rebuild means the DComposition/D3D12 surface stays alive.
                 apply_overlay_mode(h, app.interactive)
                 apply_drawing_shortcuts(h, app.interactive)
+                sync_pen_hud_hit(app.interactive)
                 app.applied = app.interactive
+                r.invalidate(Win {})
+            }
+
+            // Drain every pen sample collected by the Win32 shim since the last frame into
+            // `App.handle` in order (down/move/up with exact pressure), then schedule a single
+            // redraw for the whole batch.
+            let pen_n = pen_event_count()
+            if pen_n > 0u32 {
+                let pi: u32 = 0u32
+                while pi < pen_n {
+                    match pen_event_msg(pi) {
+                        .Some(m) => app.handle(m),
+                        .None => {}
+                    }
+                    pi += 1u32
+                }
+                consume_pen_events(pen_n)
                 r.invalidate(Win {})
             }
 

@@ -45,8 +45,9 @@ test "pressure curve removes the dead zone and keeps low pressure fine" {
     let mid = pressure_curve(0.5)
     let u = (0.5 - PEN_PRESSURE_DEADZONE) / (1.0 - PEN_PRESSURE_DEADZONE)
     assert approx(mid, std.f32.pow(u, PEN_PRESSURE_GAMMA))
-    // Gamma > 1 keeps the midpoint below linear so light touches stay thin.
-    assert mid < 0.5
+    // Gamma < 1 lifts the midpoint above linear: real writing on the tablet stays in the lower
+    // half of Win32's 0..1024 pressure range, and this expands that range for visible variation.
+    assert mid > 0.5
     assert pressure_curve(0.2) < pressure_curve(0.6)
     assert pressure_curve(0.6) < pressure_curve(0.9)
 }
@@ -165,6 +166,37 @@ test "pressure pen drives width from contact and ignores pointer speed" {
     fresh.pointer_down(0.0, 0.0, 0u64, .Some(0.0))
     assert approx(fresh.strokes[0].pts[0].w, PEN_WIDTH_THIN_MIN)
     fresh.pointer_up()
+}
+
+test "stationary pen pressure grows the newest point width (press-in and quick tap)" {
+    let d = InkDoc.new()
+    d.pointer_down(10.0, 10.0, 0u64, .Some(0.0))
+    assert d.strokes[0].pts.len() == 1u64
+    assert approx(d.strokes[0].pts[0].w, PEN_WIDTH_THIN_MIN)
+
+    // Pressure rises while the nib stays inside POINT_MIN_DISTANCE (no new point is added), but
+    // the single tap point must still widen to the shaped, smoothed pressure.
+    d.pointer_move(10.2, 10.2, 2000000u64, .Some(0.8))
+    assert d.strokes[0].pts.len() == 1u64
+    let p1 = smooth_pressure(0.0, 0.8)
+    assert approx(d.strokes[0].pts[0].w, width_for_pressure(.Thin, p1))
+    assert d.strokes[0].pts[0].w > PEN_WIDTH_THIN_MIN
+
+    // A second stationary sample continues the same smoothing sequence.
+    d.pointer_move(10.3, 10.3, 4000000u64, .Some(0.4))
+    assert d.strokes[0].pts.len() == 1u64
+    let p2 = smooth_pressure(p1, 0.4)
+    assert approx(d.strokes[0].pts[0].w, width_for_pressure(.Thin, p2))
+    d.pointer_up()
+
+    // Mouse stationary jitter (no pressure) neither changes the point nor its width.
+    let m = InkDoc.new()
+    m.pointer_down(0.0, 0.0, 0u64, .None)
+    let before = m.strokes[0].pts[0].w
+    m.pointer_move(0.2, 0.2, 1000000u64, .None)
+    assert m.strokes[0].pts.len() == 1u64
+    assert m.strokes[0].pts[0].w == before
+    m.pointer_up()
 }
 
 test "fast pointer moves produce a thinner stroke than slow ones" {

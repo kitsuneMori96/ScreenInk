@@ -1,23 +1,50 @@
 namespace screenink
 
-// Input adapter: translates raw UI input events into application messages. Keep this file free
-// of drawing logic; it only decides which gesture becomes which `Msg`, and looks up pen pressure
-// for the rare events that came from the Win32 pointer shim.
+// Input adapter: translates raw input into application messages. Keep this file free of drawing
+// logic; it only decides which gesture becomes which `Msg`. Pen gestures bypass the `ui` inbox
+// and are drained from the Win32 shim's lossless queue (`pen_event_msg`) by the main loop, while
+// real mouse events still arrive through `ui.InputEvent` (`canvas_reply`).
 
-/// Canvas pointer handling: left-button drag draws (or erases, depending on the active tool),
-/// while pen side buttons can temporarily hold the eraser or start a canvas pan. Pressure and
-/// side-button state are matched by the event timestamp; mouse events get `None`/no modifiers
-/// and fall back to the speed curve. Other buttons and key/text input are passed through
-/// untouched.
-pub fn canvas_reply(move e: ui.InputEvent) -> ui.Reply<Msg> needs { PenWin } {
+/// Canvas mouse handling: left-button drag draws (or erases, depending on the active tool).
+/// Mouse input has no pressure and no pen side buttons; pen gestures are translated from the
+/// shim queue instead. Other buttons and key/text input are passed through untouched.
+pub fn canvas_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
     let x = e.x
     let y = e.y
     let t = e.time_ns
+    let pen = PenMods {}
     match move e.kind {
-        .Down { button: .Left, .. } => .Send(Msg.Down { x, y, t, pressure: pressure_at(t), pen: pen_mods_at(t) }),
-        .Move => .Send(Msg.Move { x, y, t, pressure: pressure_at(t), pen: pen_mods_at(t) }),
+        .Down { button: .Left, .. } => .Send(Msg.Down { x, y, t, pressure: .None, pen }),
+        .Move => .Send(Msg.Move { x, y, t, pressure: .None, pen }),
         .Up { .. } => .Send(Msg.Up),
         .Cancel => .Send(Msg.Up),
         _ => .Pass
     }
+}
+
+/// Number of queued pen events waiting for the main loop.
+pub fn pen_event_count() -> u32 needs { PenWin } {
+    PenWin.queue_len()
+}
+
+/// Translates queued pen event `index` into the same `Msg` stream mouse input produces, carrying
+/// the sample's own pressure and side-button flags. Returns `None` for unknown event kinds.
+pub fn pen_event_msg(index: u32) -> Option<Msg> needs { PenWin } {
+    let kind = PenWin.queue_kind(index)
+    let t = PenWin.queue_time(index)
+    let x = PenWin.queue_x(index)
+    let y = PenWin.queue_y(index)
+    let pressure = normalize_pressure(PenWin.queue_pressure(index))
+    let pen = decode_pen_mods(PenWin.queue_flags(index))
+    match kind {
+        PEN_KIND_DOWN => .Some(Msg.Down { x, y, t, pressure, pen }),
+        PEN_KIND_MOVE => .Some(Msg.Move { x, y, t, pressure, pen }),
+        PEN_KIND_UP => .Some(Msg.Up),
+        _ => .None
+    }
+}
+
+/// Releases the first `count` queued pen events after the main loop has delivered them.
+pub fn consume_pen_events(count: u32) needs { PenWin } {
+    PenWin.queue_consume(count)
 }

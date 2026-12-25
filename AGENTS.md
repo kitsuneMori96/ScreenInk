@@ -13,20 +13,20 @@ Start here: `README.md`（功能/操作/限制）、`CONTRIBUTING.md`（约定/�
 
 ## 模块地图（都在 `namespace screenink`）
 
-- `main.blood`：组合根 + `ui.app.Runner` 主循环；首轮挂接全局热键/书写快捷键/穿透样式/压感/图标，之后模式切换就地切样式与快捷键并 `invalidate`，不重建 overlay
+- `main.blood`：组合根 + `ui.app.Runner` 主循环；首轮挂接全局热键/书写快捷键/穿透样式/压感/HUD 命中矩形/图标，之后模式切换就地切样式与快捷键/命中矩形并 `invalidate`，不重建 overlay；每轮外层把笔事件队列整批 drain 进 `App.handle` 后只 `invalidate` 一次
 - `app.blood`：`Msg`、`App`、`App.handle`（唯一的状态迁移入口，纯函数，可单测）、按页 `PageInk` 记忆（LRU 24）
-- `ink.blood`：`InkDoc`/`Stroke`/`PageInk`/`History` 领域模型和纯操作（落笔、延伸、擦除、撤销/重做、可撤销清空、三档笔宽、压力曲线/EMA、临时橡皮、画布 pan 与世界坐标、采样步长）
+- `ink.blood`：`InkDoc`/`Stroke`/`PageInk`/`History` 领域模型和纯操作（落笔、延伸含静止/点按加压更新最新点宽度、擦除、撤销/重做、可撤销清空、三档笔宽、压力曲线/EMA、临时橡皮、画布 pan 与世界坐标、采样步长）
 - `render.blood`：`InkDoc` → `ui.canvas.Ctx`（应用 pan、Catmull-Rom 二次贝塞尔平滑、深色描边 + 本色两层、单点圆点）
-- `input.blood`：`ui.InputEvent` → `Msg`
-- `view.blood`：画布、快捷键绑定、顶部居中胶囊 HUD（自绘图标/色点/笔宽档位、选中与置灰反馈）
+- `input.blood`：鼠标 `ui.InputEvent` → `Msg`（`None` 压力、无侧键）；`pen_event_msg` 把笔事件队列逐条转成 `Msg`（样本自带压力与侧键标志）
+- `view.blood`：画布、快捷键绑定、顶部居中胶囊 HUD（自绘图标/色点/笔宽档位、外层带样式 `col` 承载悬停/按下/选中底色、胶囊 `on_input` 吞间隙事件）、`hud_bounds()` 命中矩形
 - `overlay.blood`：`OverlayHud` 窗口规格（始终 `ignores_mouse: false`）、运行期点击穿透封装（`extern service OverlayWin`：`set_click_through`）、全局热键注册（`needs { ui.WindowHost }`）
 - `shortcut.blood`：书写模式快捷键 FFI 封装（`extern service ShortcutWin`：`register/clear`）；书写模式注册为系统热键、穿透时释放
 - `win/shortcut_win.c`：快捷键垫片；对 `OverlayHud` 窗口直接 `RegisterHotKey`（id 10..23），绕开 `ui` 每窗 16 个热键上限；依赖 `ui` 的 C 符号 `ui_win_hwnd_for_host`
 - `win/overlay_win.c`：点击穿透垫片；对现有覆盖层 HWND 用 `SetWindowLongPtrW(GWL_EXSTYLE)` 增删 `WS_EX_LAYERED | WS_EX_TRANSPARENT` 并 `SetWindowPos(SWP_FRAMECHANGED)`；依赖 `ui_win_hwnd_for_host`，由 `package.blood` 根包 `ffi` 编译并链接 `user32`
-- `pen.blood`：Win32 压感/侧键 FFI 封装（`extern service PenWin`：`attach/detach/pressure_at/flags_at`）、压力归一化、`decode_pen_mods`
-- `win/pen_win.c`：覆盖层窗口子类化垫片；`WM_POINTER` 笔输入（含 `GetPointerPenInfoHistory` 历史回放）合成鼠标消息、压力/侧键标志环形缓冲（512 项，2ms 容差；压力命中即消费、标志不消费）、第一侧键临时橡皮 / 第二侧键合成左键拖动平移、吞掉 `PT_TOUCH` 与接触期无按键鼠标移动；依赖 `ui` 的 C 符号 `ui_win_hwnd_for_host`/`blood_ui_now_ns`，由 `package.blood` 根包 `ffi` 编译并链接 `user32`
-- `config.blood`：所有可调常量（笔宽三档、描边、压感死区/gamma/平滑、撤销上限、分页预算、热键 id/VK、HUD 尺寸）；`palette.blood`：`INK_*`、`ink_color`、描边与 HUD 配色
-- `ink_tests.blood` / `palette_tests.blood` / `app_tests.blood` / `pen_tests.blood`：纯逻辑单测（同命名空间，各文件容差辅助函数不能重名：`approx`/`approx_app`/`approx_pen`）
+- `pen.blood`：Win32 笔输入 FFI 封装（`extern service PenWin`：`attach/detach/set_hud_rect/queue_len/queue_kind/queue_time/queue_x/queue_y/queue_pressure/queue_flags/queue_consume`）、压力归一化、`decode_pen_mods`
+- `win/pen_win.c`：覆盖层窗口子类化垫片；`WM_POINTER` 笔输入（含 `GetPointerPenInfoHistory` 历史回放）按样本写入 512 项无损队列（逻辑坐标、QPC 时间戳、原始压力、侧键标志）并 `ui_win_post_wake` 唤醒主循环；HUD 矩形内接触/悬停转发为鼠标消息；零压力接触状态机（缓冲 64 点：压力上升回放落笔，80ms + 6px 转平移，短按忽略）；第一侧键临时橡皮 / `THIRDBUTTON` 平移；吞掉 `PT_TOUCH` 与接触/手势期无按键鼠标移动；依赖 `ui` 的 C 符号 `ui_win_hwnd_for_host`/`blood_ui_now_ns`/`blood_ui_ui_scale`/`ui_win_post_wake`，由 `package.blood` 根包 `ffi` 编译并链接 `user32`
+- `config.blood`：所有可调常量（笔宽三档、描边、压感死区/gamma/平滑、最小采样间距、HUD 命中边距、撤销上限、分页预算、热键 id/VK、HUD 尺寸）；`palette.blood`：`INK_*`、`ink_color`、描边与 HUD 配色
+- `ink_tests.blood` / `palette_tests.blood` / `app_tests.blood` / `pen_tests.blood` / `view_tests.blood`：纯逻辑单测（同命名空间，各文件容差辅助函数不能重名：`approx`/`approx_app`/`approx_pen`/`approx_view`）
 
 ## 改动规则
 

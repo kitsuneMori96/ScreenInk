@@ -1,20 +1,33 @@
 namespace screenink
 
-// Platform adapter: Win32 pen pressure via the `win/pen_win.c` shim. The shim translates pen
-// pointer input into mouse messages for `ui` and stores timestamped pressure samples; this file
-// owns the FFI boundary and normalizes raw Win32 pressure (0..1024) for the domain layer.
+// Platform adapter: Win32 pen input via the `win/pen_win.c` shim. The shim translates pen
+// pointer input into a structured, lossless event queue (and forwards HUD contacts as mouse
+// messages to `ui`); this file owns the FFI boundary, normalizes raw Win32 pressure
+// (0..1024) and decodes side-button flags for the domain layer.
 
 extern service PenWin {
     fn attach(host: u64) -> i32 = "screenink_pen_attach"
     fn detach() = "screenink_pen_detach"
-    fn pressure_at(t_ns: u64) -> i32 = "screenink_pen_pressure_at"
-    fn flags_at(t_ns: u64) -> i32 = "screenink_pen_flags_at"
+    fn set_hud_rect(x0: f32, y0: f32, x1: f32, y1: f32) = "screenink_pen_set_hud_rect"
+    fn queue_len() -> u32 = "screenink_pen_queue_len"
+    fn queue_kind(i: u32) -> i32 = "screenink_pen_queue_kind"
+    fn queue_time(i: u32) -> u64 = "screenink_pen_queue_time"
+    fn queue_x(i: u32) -> f32 = "screenink_pen_queue_x"
+    fn queue_y(i: u32) -> f32 = "screenink_pen_queue_y"
+    fn queue_pressure(i: u32) -> i32 = "screenink_pen_queue_pressure"
+    fn queue_flags(i: u32) -> i32 = "screenink_pen_queue_flags"
+    fn queue_consume(n: u32) = "screenink_pen_queue_consume"
 }
 
 /// Event flag bit set while the pen's eraser side button is held.
 pub const PEN_EVENT_ERASER: i32 = 1i32
 /// Event flag bit set while the pen's pan side button is held.
 pub const PEN_EVENT_PAN: i32 = 2i32
+
+/// Queued pen event kinds (keep in sync with `PEN_KIND_*` in `win/pen_win.c`).
+pub const PEN_KIND_DOWN: i32 = 1i32
+pub const PEN_KIND_MOVE: i32 = 2i32
+pub const PEN_KIND_UP: i32 = 3i32
 
 /// Converts the raw shim result into normalized pressure `0.0..=1.0`. Negative values mean
 /// "no pressure pen for this sample" (mouse input, hover, or a digitizer without pressure).
@@ -34,25 +47,22 @@ pub fn decode_pen_mods(raw: i32) -> PenMods {
     }
 }
 
-/// Side-button state attached to the translated pen event with timestamp `t_ns`.
-pub fn pen_mods_at(t_ns: u64) -> PenMods needs { PenWin } {
-    decode_pen_mods(PenWin.flags_at(t_ns))
-}
-
-/// Installs the pressure subclass on the overlay window that belongs to `host` (the opaque
-/// token from `Runner.window_handle`). Failure is non-fatal: mouse speed simulation stays
-/// active when pressure is unavailable. Call again after the overlay window is recreated.
+/// Installs the pen subclass on the overlay window that belongs to `host` (the opaque token from
+/// `Runner.window_handle`). Failure is non-fatal: mouse drawing stays active when pen input is
+/// unavailable. Call again after the overlay window is recreated.
 pub fn attach_pen(host: u64) needs { PenWin } {
     // The shim resolves the host token to the native HWND; 0 only means "no window yet".
     let _ = PenWin.attach(host)
 }
 
-/// Restores the overlay window procedure and clears buffered pressure samples.
+/// Restores the overlay window procedure and clears buffered pen events.
 pub fn detach_pen() needs { PenWin } {
     PenWin.detach()
 }
 
-/// Pressure attached to the translated pen message with timestamp `t_ns`, if any.
-pub fn pressure_at(t_ns: u64) -> Option<f32> needs { PenWin } {
-    normalize_pressure(PenWin.pressure_at(t_ns))
+/// Updates the logical screen-space HUD hit rectangle. Pen contacts starting inside it are
+/// forwarded to `ui` as toolbar clicks instead of entering the ink event queue; pass a zero-area
+/// rectangle to disable forwarding (pass-through mode).
+pub fn set_pen_hud_rect(x0: f32, y0: f32, x1: f32, y1: f32) needs { PenWin } {
+    PenWin.set_hud_rect(x0, y0, x1, y1)
 }
