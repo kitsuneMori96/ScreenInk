@@ -43,9 +43,10 @@ pub struct App {
     pub doc: InkDoc
     /// Desired mode: true = drawing (overlay captures input), false = pass-through.
     pub interactive: bool = false
-    /// Raw handle the global hotkeys were registered on; 0 = not registered yet.
+    /// Raw handle the global hotkeys were registered on; 0 = not registered yet. The overlay
+    /// window is created once and kept for the process lifetime, so this survives mode changes.
     pub hot_handle: u64 = 0u64
-    /// `interactive` value the currently open overlay window was created with.
+    /// `interactive` mode currently applied to the overlay window's capture state.
     pub applied: bool = false
     /// Key of the page whose ink `doc` currently holds; 0 until the first context is known.
     pub page: u64 = 0u64
@@ -59,14 +60,13 @@ pub fn App.new() -> App {
 }
 
 /// Pure state transition: every user-visible state change flows through here so it can be
-/// unit-tested without a window host. Platform side effects (reopening the overlay, registering
-/// hotkeys) are derived from the resulting state by the main loop.
+/// unit-tested without a window host. Platform side effects (toggling click-through, swapping
+/// shortcut registrations) are derived from the resulting state by the main loop.
 pub fn App.handle(mut a: App, move msg: Msg) {
     match move msg {
         .ToggleMode => {
             a.interactive = !a.interactive
             a.doc.pointer_up()
-            a.hot_handle = 0u64
         }
         .Clear => a.doc.clear(),
         .Undo => a.doc.undo(),

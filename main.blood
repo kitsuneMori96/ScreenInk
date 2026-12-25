@@ -7,12 +7,12 @@ namespace screenink
 // The Runner loop below follows the canonical multi-turn pattern from the `ui.app` package:
 // each turn declares the window, pumps draws/messages until the turn completes, and releases
 // the window host on exit. Window handles never escape this file except to the platform
-// adapters (`register_hotkeys`, `apply_drawing_shortcuts`, `attach_pen`, `attach_icon`,
-// `current_page_id`).
+// adapters (`register_hotkeys`, `apply_drawing_shortcuts`, `apply_overlay_mode`, `attach_pen`,
+// `attach_icon`, `current_page_id`).
 
 /// Process entry point. Returns 0 on a normal close, 2 if the overlay could not be opened.
 pub fn main() -> u8 {
-    provide { ui.WindowHost, PenWin, IconWin, PageWin, ShortcutWin } {
+    provide { ui.WindowHost, PenWin, IconWin, PageWin, ShortcutWin, OverlayWin } {
         let r = ui.app.Runner.open<Win, Msg>()
         defer r.close()
         defer detach_pen()
@@ -25,29 +25,19 @@ pub fn main() -> u8 {
         while !r.should_exit() {
             clean = false
 
-            // `ignores_mouse` is an open-time window flag: when the desired mode differs from
-            // the mode the overlay was opened with, close it now and reopen on the next turn.
-            if opened && app.applied != app.interactive {
-                app.applied = app.interactive
-                app.hot_handle = 0u64
-                r.sh.clear()
-                r.reconcile_windows()
-                clean = true
-                continue
-            }
-
             r.sh.clear()
-            r.sh.window_with(Win {}, WINDOW_TITLE, overlay_spec(app.interactive))
+            r.sh.window_with(Win {}, WINDOW_TITLE, overlay_spec())
             // Sample the foreground page periodically; `PageTick` is resolved in `.On`.
             r.sh.every("page-watch", std.time.millis(PAGE_POLL_MS), Msg.PageTick)
             r.reconcile_windows()
 
-            // A fresh HWND (first turn, or after a mode reopen) needs its hotkeys
-            // re-registered and the pen pressure subclass + icon (re)attached.
+            // The first turn attaches global hotkeys, the pen pressure subclass and the icon to
+            // the newly opened HWND. The window is never rebuilt afterwards, so this runs once.
             let h = r.window_handle(Win {})
             if h != 0u64 && h != app.hot_handle {
                 register_hotkeys(h)
                 apply_drawing_shortcuts(h, app.interactive)
+                apply_overlay_mode(h, app.interactive)
                 attach_pen(h)
                 attach_icon(h)
                 let id = current_page_id(h)
@@ -55,10 +45,18 @@ pub fn main() -> u8 {
                     app.handle(.Context { id })
                 }
                 app.hot_handle = h
+                app.applied = app.interactive
+            } else if h != 0u64 && app.applied != app.interactive {
+                // Mode switches mutate the live overlay in place: toggle click-through on the
+                // existing HWND and swap the drawing-only shortcut registrations. No window
+                // rebuild means the DComposition/D3D12 surface stays alive.
+                apply_overlay_mode(h, app.interactive)
+                apply_drawing_shortcuts(h, app.interactive)
+                app.applied = app.interactive
+                r.invalidate(Win {})
             }
 
             if !opened {
-                app.applied = app.interactive
                 if !r.is_open(Win {}) {
                     clean = true
                     return 2u8

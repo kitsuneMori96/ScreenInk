@@ -24,6 +24,7 @@
 - 笔迹深色描边：每段先画 `STROKE_OUTLINE_PAD = 1.3` 的深色外描边再画本色，白底 PPT 与深色视频上都清晰；单点笔迹画成圆点
 - 新增 HUD/笔宽/历史单测：笔宽档位与映射、重做、清空撤销、橡皮撤销/重做、历史上限、页面快照保留历史、跨页历史恢复（共 41 个纯逻辑单测）
 - 书写模式快捷键热键化：`shortcut.blood` + `win/shortcut_win.c` 通过根包 FFI 在覆盖层窗口上直接 `RegisterHotKey`（id 10..23），仅在书写模式注册 `B`/`E`/`C`、`Ctrl+Z`/`Ctrl+Y`、`[`/`]`、`1`–`6`、`Esc`，切回穿透全部注销；覆盖层 `WS_EX_NOACTIVATE` 不抢键盘焦点，书写时单键不再漏给底层应用
+- 无重建切换模式：新增 `win/overlay_win.c`（`overlay.blood` 的 `OverlayWin` 服务）在现有覆盖层 HWND 上运行期增删 `WS_EX_LAYERED | WS_EX_TRANSPARENT`，`Alt+Z`/`Esc`/HUD 穿透按钮切换不再销毁/重建窗口，HWND、DComp/D3D12 表面、热键与压感/图标子类保持不变；实测往返约 3–14ms（旧版重建约 0.5s），`perf_probe` 测得进入 6.9–8.6ms、退出 8.9–9.3ms
 
 ### Changed
 
@@ -33,8 +34,8 @@
 - 橡皮擦、工具判断、笔宽计算统一走 `InkDoc` 方法；`InkDoc.undo` 改用 `stroke_count()`
 - 反向时间戳（当前点时间早于上一点）按 0 间隔处理，避免无符号下溢
 - 笔宽改为“有笔压按压力线性映射 `PEN_WIDTH_MIN..=PEN_WIDTH_MAX`，否则按速度模拟”；`InkDoc.pointer_down/pointer_move/extend_pen` 与 `Msg.Down/Move` 增加可选 `pressure` 参数
-- 主循环在窗口重建后除重注册热键外还会重新挂接压感子类，退出时恢复原窗口过程
-- `package.blood` 增加根包 FFI 配置（编译 `win/pen_win.c` 并链接 `user32`）
+- 主循环改为窗口只创建一次：首轮挂接全局热键、书写快捷键、点击穿透样式、压感子类与图标，模式切换时就地切换样式与快捷键并 `invalidate` 重绘；`ToggleMode` 不再清零 `hot_handle`，退出时恢复原窗口过程
+- `package.blood` 增加根包 FFI 配置（编译 `win/pen_win.c`、`win/icon_win.c`、`win/page_win.c`、`win/shortcut_win.c`、`win/overlay_win.c` 并链接 `user32`）
 - 全局热键调整：切换主组合改为 `Alt+Z`（`Ctrl+Alt+D` 保留为备用），橡皮保留 `Ctrl+Shift+E` / `Ctrl+Alt+E`；工具栏标签改为 `Pass-through [Alt+Z]`、`Eraser [E / Ctrl+Alt+E]`，避开 Edge/Chrome 占用的 `Ctrl+Shift+D`
 
 ### Fixed

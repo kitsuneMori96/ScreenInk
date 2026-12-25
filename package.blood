@@ -13,12 +13,13 @@ Package {
     // attaches the application icon resource (ID 101) to the overlay window (see icon.blood);
     // `win/page_win.c` keys the foreground window/title so ink can stick to its page (page.blood);
     // `win/shortcut_win.c` registers drawing-mode shortcut hotkeys on the non-activating overlay
-    // (shortcut.blood). `scripts/build.ps1` embeds `assets/screenink.ico` into screenink.exe
-    // after linking.
+    // (shortcut.blood); `win/overlay_win.c` toggles `WS_EX_LAYERED | WS_EX_TRANSPARENT` on the
+    // live overlay window so mode switches do not rebuild the window (overlay.blood).
+    // `scripts/build.ps1` embeds `assets/screenink.ico` into screenink.exe after linking.
     ffi: .Some { value: Ffi {
-        symbols: ["screenink_pen_*", "screenink_icon_*", "screenink_page_*", "screenink_shortcut_*"]
+        symbols: ["screenink_pen_*", "screenink_icon_*", "screenink_page_*", "screenink_shortcut_*", "screenink_overlay_*"]
         windows: Link {
-            c_sources: ["win/pen_win.c", "win/icon_win.c", "win/page_win.c", "win/shortcut_win.c"]
+            c_sources: ["win/pen_win.c", "win/icon_win.c", "win/page_win.c", "win/shortcut_win.c", "win/overlay_win.c"]
             c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-D_WIN32_WINNT=0x0A00"]
             libs: ["user32"]
         }

@@ -29,9 +29,9 @@
 ```
 
 - **领域层**：`config.blood`（常量）、`palette.blood`（颜色 id ↔ `ui.Color`）、`ink.blood`（`InkDoc` 与全部墨迹规则）。`ink.blood` 不引用 `Msg`、`ui.WindowHost`、`ui.InputEvent` 或画布。
-- **适配层**：`render.blood` 按 `InkPage` 把 `InkDoc` 画到 `ui.canvas.Ctx`；`input.blood` 把 `ui.InputEvent` 变成 `Msg`（并经 `pen.blood` 按时间戳附加笔压）；`overlay.blood` 描述 `OverlayHud` 窗口并注册全局热键；`shortcut.blood` 在书写模式把快捷键注册成系统热键、穿透时释放；`view.blood` 投影 `App`（每页一个全屏 canvas + 固定输入层）并绑定快捷键/HUD。`pen.blood` + `win/pen_win.c` 是 Win32 压感垫片：子类化覆盖层窗口、把笔 `WM_POINTER` 转成 `ui` 认识的鼠标消息并记录带时间戳的压力样本；`icon.blood` + `win/icon_win.c` 把 exe 内嵌图标资源挂到覆盖层窗口；`page.blood` + `win/page_win.c` 读取前台窗口/标题并哈希成页面 key；`shortcut.blood` + `win/shortcut_win.c` 在覆盖层窗口上注册/注销书写模式快捷键热键。适配层不写领域规则。
+- **适配层**：`render.blood` 按 `InkPage` 把 `InkDoc` 画到 `ui.canvas.Ctx`；`input.blood` 把 `ui.InputEvent` 变成 `Msg`（并经 `pen.blood` 按时间戳附加笔压）；`overlay.blood` 描述 `OverlayHud` 窗口、运行期切换点击穿透并注册全局热键；`win/overlay_win.c` 是它的 FFI 垫片（对现有 HWND 增删 `WS_EX_LAYERED | WS_EX_TRANSPARENT`）；`shortcut.blood` 在书写模式把快捷键注册成系统热键、穿透时释放；`view.blood` 投影 `App`（每页一个全屏 canvas + 固定输入层）并绑定快捷键/HUD。`pen.blood` + `win/pen_win.c` 是 Win32 压感垫片：子类化覆盖层窗口、把笔 `WM_POINTER` 转成 `ui` 认识的鼠标消息并记录带时间戳的压力样本；`icon.blood` + `win/icon_win.c` 把 exe 内嵌图标资源挂到覆盖层窗口；`page.blood` + `win/page_win.c` 读取前台窗口/标题并哈希成页面 key；`shortcut.blood` + `win/shortcut_win.c` 在覆盖层窗口上注册/注销书写模式快捷键热键。适配层不写领域规则。
 - **状态层**：`app.blood` 定义 `Win`、`Msg`、`App`，以及唯一的状态迁移函数 `App.handle`。它是纯函数（除写入传入的 `App` 外无副作用），因此快捷键/HUD/指针事件的语义都能在 `app_tests.blood` 里固定下来。
-- **组合根**：`main.blood` 是唯一接触 `ui.app.Runner` 的地方，负责主线程序列、窗口重建、热键重注册和绘制/消息分发。
+- **组合根**：`main.blood` 是唯一接触 `ui.app.Runner` 的地方，负责主线程序列、模式就地切换（点击穿透样式/书写快捷键）、首次热键与垫片挂接和绘制/消息分发。
 
 文件都使用 `namespace screenink`。Blood 允许同包同命名空间的兄弟文件用短名互相调用（包括 `priv` 自由函数），因此不引入子包；当某个模块膨胀到 3 个以上同前缀文件或需要独立复用时再考虑折叠目录或拆包。
 
@@ -56,9 +56,9 @@
 ### App（`app.blood`）
 
 - `doc: InkDoc`：当前页面的墨迹文档（OneNote 式页面绑定：只保存/显示当前页面）。
-- `interactive: bool`：期望模式。`true` = 书写（覆盖层捕获输入，显示 HUD）；`false` = 穿透（`ignores_mouse = true`）。
-- `hot_handle: u64`：已注册全局热键的窗口句柄；`0` 表示尚未注册。切换模式时清零以触发重注册。
-- `applied: bool`：当前已打开窗口创建时使用的模式。主循环用它判断是否需要重建窗口。
+- `interactive: bool`：期望模式。`true` = 书写（覆盖层捕获输入，显示 HUD）；`false` = 穿透（运行期在现有 HWND 上加 `WS_EX_LAYERED | WS_EX_TRANSPARENT`）。
+- `hot_handle: u64`：已注册全局热键的窗口句柄；`0` 表示尚未挂接。覆盖层窗口只创建一次并保持到进程退出，所以模式切换不再清零它。
+- `applied: bool`：当前已应用到覆盖层窗口的交互模式。主循环用它判断是否需要切换点击穿透样式与书写快捷键。
 - `page: u64`：当前 `doc` 所属页面的 key；`0` 表示尚未拿到上下文。`pages: Vec<SavedPage>` 按“离开时间从旧到新”保存最多 `BOARD_LIMIT = 24` 个非活动页的 `PageInk`（笔迹 + 撤销/重做历史；空页不保存，复用或新增会去重并淘汰最旧页）。
 - 页面切换规则（`App.switch_page`）：`Msg.Context { id }` 与当前页相同或 `0` 时忽略；离开时结束手势、把有内容的 `PageInk` 存入 `pages`、按 `BOARD_LIMIT` 裁剪；进入时从 `pages` 取出目标页状态（没有则为空页）。工具、颜色与笔宽是全局笔刷，保留在 `InkDoc` 上，不随页面保存。
 - `App.new()` 启动为穿透模式、空文档、画笔、细笔宽、红色。
@@ -77,15 +77,15 @@ HUD 按钮 ───────────────────────
 
 ## 主循环与模式切换
 
-`main.blood` 使用 `ui.app.Runner` 手动驱动多轮循环（`ui.app.run` 的简化签名无法表达自定义 `WindowSpec` 与重建逻辑）：
+`main.blood` 使用 `ui.app.Runner` 手动驱动多轮循环（`ui.app.run` 的简化签名无法表达自定义 `WindowSpec` 与运行期模式切换）：
 
-1. 每轮先看是否满足重建条件：`opened && app.applied != app.interactive`。满足则清空窗口声明并 `reconcile_windows()`，把 `applied` 更新为目标模式、`hot_handle` 清零，进入下一轮重建。
-2. 否则声明 `OverlayHud` 窗口（标题 `WINDOW_TITLE`，尺寸 `SCREEN_W × SCREEN_H`，`origin = (0, 0)`，`ignores_mouse = !interactive`），用 `r.sh.every("page-watch", PAGE_POLL_MS, Msg.PageTick)` 注册 120ms 页面轮询定时器，并 `reconcile_windows()`。
-3. 取窗口宿主令牌；若非 0 且与 `app.hot_handle` 不同（首轮或重建后），调用 `register_hotkeys(h)`、`apply_drawing_shortcuts(h, app.interactive)`、`attach_pen(h)`、`attach_icon(h)`，再用 `current_page_id(h)` 采样一次当前页面并送入 `App.handle(.Context { id })`。`apply_drawing_shortcuts` 在书写模式注册单键快捷键、在穿透模式清空；`attach_pen` 把压感垫片子类化到新窗口；`attach_icon` 从本模块 exe 的资源 ID 101 加载图标并 `WM_SETICON` 到该窗口；进程退出时 `defer detach_pen()` 恢复原窗口过程。
-4. 首轮确认窗口打开成功（失败返回 2），记录 `app.applied`。
-5. `begin_pre_shell` 后循环消费 pump：`.Draw` 调用 `view.draw`，`.On` 调用 `App.handle`（`.PageTick` 先查询 `current_page_id(app.hot_handle)` 再转成 `.Context`），`App.page` 发生变化时调用 `r.invalidate(Win {})` 让覆盖层就地重绘（不重建窗口），`.Done` 推进路由/退出检查。
+1. 每轮声明 `OverlayHud` 窗口（标题 `WINDOW_TITLE`，尺寸 `SCREEN_W × SCREEN_H`，`origin = (0, 0)`，`ignores_mouse = false`），用 `r.sh.every("page-watch", PAGE_POLL_MS, Msg.PageTick)` 注册 120ms 页面轮询定时器，并 `reconcile_windows()`。
+2. 取窗口宿主令牌 `h`；首轮（`h != 0` 且 `h != app.hot_handle`）调用 `register_hotkeys(h)`、`apply_drawing_shortcuts(h, app.interactive)`、`apply_overlay_mode(h, app.interactive)`、`attach_pen(h)`、`attach_icon(h)`，再用 `current_page_id(h)` 采样一次当前页面并送入 `App.handle(.Context { id })`，记录 `app.hot_handle = h` 与 `app.applied = app.interactive`。`apply_overlay_mode` 对穿透模式加、对书写模式清 `WS_EX_LAYERED | WS_EX_TRANSPARENT`；`apply_drawing_shortcuts` 在书写模式注册单键快捷键、在穿透模式清空；`attach_pen` 把压感垫片子类化到窗口；`attach_icon` 从本模块 exe 的资源 ID 101 加载图标并 `WM_SETICON` 到该窗口；进程退出时 `defer detach_pen()` 恢复原窗口过程。
+3. 之后每轮若窗口仍在且 `app.applied != app.interactive`（`Alt+Z`、`Esc` 或 HUD 穿透按钮触发 `ToggleMode` 后），就地调用 `apply_overlay_mode(h, app.interactive)` 与 `apply_drawing_shortcuts(h, app.interactive)`，更新 `app.applied`，再 `r.invalidate(Win {})` 重绘 HUD；不销毁、不重建窗口，HWND、DComposition/D3D12 表面、热键注册和压感/图标子类保持不变。
+4. 首轮确认窗口打开成功（失败返回 2）。
+5. `begin_pre_shell` 后循环消费 pump：`.Draw` 调用 `view.draw`，`.On` 调用 `App.handle`（`.PageTick` 先查询 `current_page_id(app.hot_handle)` 再转成 `.Context`），`App.page` 发生变化时调用 `r.invalidate(Win {})` 让覆盖层就地重绘（不重建窗口），`.Done` 推进路由/退出检查（模式切换在下一次外层循环开头生效）。
 
-为什么切模式要重建窗口：`ui` 0.0.22 的 `ignores_mouse` 是 `OverlayHud` 开窗时的属性，没有运行时切换接口。实测重建前后窗口句柄会变化，但 `App` 与 `InkDoc` 都留在进程内，墨迹不丢。这是当前已知折中，改进方向见路线图。
+为什么切模式不再重建窗口：`ui` 0.0.22 的 `ignores_mouse` 仍是开窗属性，但它的 shell 只是在开窗时按该标志加 `WS_EX_LAYERED | WS_EX_TRANSPARENT`，并在 `WM_NCHITTEST` 里对 `s->ignores_mouse` 返回 `HTTRANSPARENT`。ScreenInk 始终以交互规格开窗（内部 `s->ignores_mouse = false`），再通过根包 FFI 垫片 `win/overlay_win.c` 对同一个 HWND 增删这两个扩展样式；系统在 `WS_EX_TRANSPARENT` 置位时跳过该窗口的命中测试，回到书写时清掉样式即可。这样既不用等 `ui` 提供运行时接口，也保留了 GPU 资源和句柄；代价是依赖 `ui` 的私有 C 符号 `ui_win_hwnd_for_host`（与压感/快捷键垫片相同）。
 
 ## 渲染与分页预算
 
@@ -117,9 +117,9 @@ HUD 按钮 ───────────────────────
 
 ## 平台适配事实（Blood 0.0.22，Windows 实测）
 
-- **OverlayHud 窗口样式**：书写模式实测 `ex = 0x08200088`（`WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP`）；穿透模式实测 `ex = 0x082800A8`，额外带 `WS_EX_LAYERED (0x80000)` 与 `WS_EX_TRANSPARENT (0x20)`。`WindowFromPoint` 在穿透模式下命中底层窗口，书写模式下命中覆盖层。
+- **OverlayHud 窗口样式**：书写模式实测 `ex = 0x08200088`（`WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP`）；穿透模式实测 `ex = 0x082800A8`，额外带 `WS_EX_LAYERED (0x80000)` 与 `WS_EX_TRANSPARENT (0x20)`。改为运行期切换后两种模式下的 HWND 不变，样式位与旧版重建窗口时完全一致；`WindowFromPoint` 在穿透模式下命中底层窗口，书写模式下命中覆盖层，DComp 呈现与 HUD 重绘在增删 `WS_EX_LAYERED` 后保持正常。
 - **透明性**：非 DComp/HWND 模式会清成不透明深色；OverlayHud+DComp 路径以 alpha=0 清屏，穿透模式下底层画面正常可见。（书写模式下存在轻微泛白面纱，见路线图。）
-- **全局热键**：`ui.WindowHost.register_hotkey(hwnd, id, key_code, mods)` 在 Windows 上转调 `RegisterHotKey`，`mods` 位来自 `ui.engine.mac_mod_bits(ui.Mods { ... })`（`cmd`→Ctrl、`shift`→Shift、`opt`→Alt、`ctrl`→Win，名字沿用 macOS 习惯，容易误读）。事件以 `EV_HOTKEY` 进入窗口，表现为 `KeyIn.Hotkey { id }`，在 `view.bind_keys` 中用空 `Mods` 绑定。注册的组合：切换 `Alt+Z`（`Mods { opt: true }`，id 1）+ 备用 `Ctrl+Alt+D`（id 5）；橡皮 `Ctrl+Shift+E`（id 3）+ 备用 `Ctrl+Alt+E`（id 6）。任一被占用只影响该组合本身，另一个仍生效（实测本机 `Ctrl+Shift+E` 被占用时 `Ctrl+Alt+E` 正常）；窗口销毁时系统自动注销其热键，重建后主循环重新注册全部组合。历史上 `id = 2, VK 0x43`（`Ctrl+Shift+C`）注册返回 0（被占用），所以没有全局清空热键。
+- **全局热键**：`ui.WindowHost.register_hotkey(hwnd, id, key_code, mods)` 在 Windows 上转调 `RegisterHotKey`，`mods` 位来自 `ui.engine.mac_mod_bits(ui.Mods { ... })`（`cmd`→Ctrl、`shift`→Shift、`opt`→Alt、`ctrl`→Win，名字沿用 macOS 习惯，容易误读）。事件以 `EV_HOTKEY` 进入窗口，表现为 `KeyIn.Hotkey { id }`，在 `view.bind_keys` 中用空 `Mods` 绑定。注册的组合：切换 `Alt+Z`（`Mods { opt: true }`，id 1）+ 备用 `Ctrl+Alt+D`（id 5）；橡皮 `Ctrl+Shift+E`（id 3）+ 备用 `Ctrl+Alt+E`（id 6）。任一被占用只影响该组合本身，另一个仍生效（实测本机 `Ctrl+Shift+E` 被占用时 `Ctrl+Alt+E` 正常）；热键在首轮窗口创建后注册一次，窗口不再重建，因此不会被注销；进程退出时窗口销毁由系统自动清理。历史上 `id = 2, VK 0x43`（`Ctrl+Shift+C`）注册返回 0（被占用），所以没有全局清空热键。
 - **书写模式快捷键（`shortcut.blood` + `win/shortcut_win.c`）**：`OverlayHud` 在 Win32 上必定带 `WS_EX_NOACTIVATE`，窗口永远拿不到键盘焦点，因此此前 `ui.View.key(KeyIn.Char/Escape, ...)` 绑定的 `B`/`E`/`C`/`Ctrl+Z`/`1`–`6`/`Esc` 实际从未生效（真实 `keybd_event` 探针可复现）。另外 `ui` 0.0.22 的 Win32 shell 每窗只保存 `MAX_HOTKEYS = 16` 个热键，全局 4 个 + 书写模式 15 个会超限。改为由根包 FFI 垫片直接对覆盖层窗口 `RegisterHotKey`：id 10..23 定义在 `config.blood`，`apply_drawing_shortcuts(h, true)` 在书写模式注册 `B/E/C`、`Ctrl+Z`、`Ctrl+Y`、`[`/`]`、`1`–`6`、`Esc`，`false` 时全部注销；`Mods { cmd: true }` 才映射物理 Ctrl（`MOD_CONTROL`，`Mods.ctrl` 是 Win 键；旧绑定误用了 `ctrl: true`）。`WM_HOTKEY` 由 `ui` 原生窗口过程转成 `EV_HOTKEY` → `KeyIn.Hotkey`，所以 `view.bind_keys` 不再使用 `KeyIn.Char`。`Ctrl+Z`/`Ctrl+Y` 等若被其他应用占用只让该键失效。
 - **输入事件**：`ui.InputEvent` 提供 `kind`、`x`、`y`、`rect`、`mods`、`time_ns`；`Down` 只区分左/右/中键，没有压力、倾斜、设备类型或笔按键。`time_ns` 与 `blood_ui_now_ns()` 同源（`QueryPerformanceCounter`）。
 - **键盘焦点事实**：覆盖层 `WS_EX_NOACTIVATE` 不接收 `WM_KEYDOWN`/`WM_CHAR`，`KeyIn.Char`/`KeyIn.Escape` 在真实运行中不会到达；所有快捷键必须走系统热键（`WM_HOTKEY`）。`ui` 内部 `Mods.cmd` 对应物理 Ctrl（`UI_MOD_CMD` → `MOD_CONTROL`）。
@@ -128,11 +128,11 @@ HUD 按钮 ───────────────────────
 - **合成笔期间的系统鼠标消息**：笔接触期间系统会在物理光标位置补发一次无按键的 `WM_MOUSEMOVE(wp = 0)`（与垫片自己用 `MK_LBUTTON` 合成的移动不同）；`ui` 会把它解成普通 `EV_MOVE`，因此必须在垫片层过滤。`View.on_input` 只挂在 `v.last_closed` 节点上，这也是 `view.draw` 用固定 `ink-input` 节点承接输入的原因。
 - **应用图标嵌入**：Blood 0.0.22 的 `package.blood` 没有图标字段，`ld_flags`/`libs` 也不接受包内文件路径。`scripts/build.ps1` 在 `blood build` 之后用 Win32 资源更新 API（`BeginUpdateResourceW` / `UpdateResourceW` / `EndUpdateResourceW`）把 `assets/screenink.ico` 写入 `screenink.exe`：每个尺寸是 `RT_ICON`（id 1..N），目录是 `RT_GROUP_ICON`（id 101）。验证：`ExtractIconEx` 能取出图标组；运行后覆盖层窗口 `WM_GETICON` 的 `ICON_BIG`/`ICON_SMALL` 均非 0。图标本身用本地 Qwen-Image-2.1-turbo（ComfyUI GGUF）生成，再裁掉白边、套超椭圆圆角 alpha 并缩放成 256/128/64/48/40/32/24/20/16 多尺寸 `.ico`。图标资源只在 exe 上；`OverlayHud` 是 `WS_EX_TOOLWINDOW`，不进任务栏和 Alt+Tab，主要显示在资源管理器 / 固定到任务栏时。
 - **PE 子系统**：Blood 0.0.22 链接出的是 console 子系统（`Subsystem = 3`），从资源管理器/快捷方式直接启动 `screenink.exe` 会弹出一个控制台窗口并抢走前台焦点，导致覆盖层下的页面无法成为 `GetForegroundWindow`，页面记忆失效。`scripts/build.ps1` 在 build 后把 PE optional header 的 Subsystem 字段翻成 Windows GUI（`2`），CRT 入口仍正常调用 `main`；实测从非终端启动不再出现黑框，启动后前台仍是底层页面窗口。
-- **页面 key 采样（`win/page_win.c`）**：`screenink_page_current(host)` 先用 `ui_win_hwnd_for_host(host)` 解析覆盖层 HWND，再取 `GetForegroundWindow()`；若前台为空或就是覆盖层自身（例如窗口刚重建），返回上一 key。否则用 `GetWindowTextW` 读标题（不对其他进程发消息，不阻塞），`key = FNV-1a(title 的 UTF-16 码元) ^ (HWND * 0x9E3779B97F4A7C15)`，保证非 0。`OverlayHud` 带 `WS_EX_NOACTIVATE`，书写模式下前台仍是底层 PPT/Edge/AI 窗口；Edge/Chrome 切标签会改顶层窗口标题，因此同一 HWND 的标题变化也能区分标签。标题哈希前不归一化（动态前缀会改变 key），属于已知限制。
+- **页面 key 采样（`win/page_win.c`）**：`screenink_page_current(host)` 先用 `ui_win_hwnd_for_host(host)` 解析覆盖层 HWND，再取 `GetForegroundWindow()`；若前台为空或就是覆盖层自身（例如窗口刚创建），返回上一 key。否则用 `GetWindowTextW` 读标题（不对其他进程发消息，不阻塞），`key = FNV-1a(title 的 UTF-16 码元) ^ (HWND * 0x9E3779B97F4A7C15)`，保证非 0。`OverlayHud` 带 `WS_EX_NOACTIVATE`，书写模式下前台仍是底层 PPT/Edge/AI 窗口；Edge/Chrome 切标签会改顶层窗口标题，因此同一 HWND 的标题变化也能区分标签。标题哈希前不归一化（动态前缀会改变 key），属于已知限制。
 - **上下文验证**：端到端探针用两个 WinForms 窗口（不同标题/底色）加 `Alt+Z` 真实按键注入：页面 A 画线后切到 B，墨迹在约 7–11ms 内隐藏；切回 A 后约 48ms 恢复；同一窗口改标题模拟切标签，约 107–121ms（一次 120ms 轮询内）隐藏/恢复；切页后两页各自保留笔迹。探针进程需 `SetProcessDPIAware()`，否则取色坐标受 DPI 虚拟化影响。
-- **HUD 验证**：`hud_probe.ps1` 在 1920×1200（125% DPI，覆盖层物理 1920×1080）上真实鼠标点击各按钮：深蓝粗线中心 `(50,173,255)`，纵向扫描 y±6px 可见深色描边过渡 `(21,21,27)` 与本色；细线（默认细档）中心宽约 3–4px、中线宽约 7px，均带深色描边；点撤销/重做/清空/再撤销与橡皮/画笔均按预期显隐；点 HUD 不落墨。`pass_probe.ps1` 点最右穿透按钮后覆盖层 `WS_EX_TRANSPARENT` 生效、HUD 隐藏，`Alt+Z` 可再次进入。`timing_probe.ps1` 4 次往返：启动约 593ms、进入约 500–514ms、退出约 486–503ms。HUD 按钮中心按 1536×864 逻辑布局计算后乘 1.25 转物理坐标。
-- **快捷键验证**：`key_probe.ps1` 用真实 `keybd_event` 注入：`Ctrl+Z` 撤掉刚画的红线、`Ctrl+Y` 恢复（红色竖扫 4px）；`]`→中线（6px）、`]]`→粗线（10px）、`[`→回中线；`C` 清空后 `Ctrl+Z` 一次恢复全部；`5` 选蓝并切回画笔（中心 `(50,173,255)`）；`Esc` 回穿透（约 1.2s 后 `WS_EX_TRANSPARENT` 生效）、`Alt+Z` 再进入且蓝线仍在。穿透模式下书写快捷键会释放，不再截获底层应用按键。
-- **性能实测（`perf_probe.ps1`，1920×1200 125% DPI 桌面，最终 HUD+快捷键版本两次运行）**：启动到覆盖层窗口 627–729ms；空闲穿透 CPU 0%；`Alt+Z` 进入书写 519–546ms、退出 532–534ms（切换需重建窗口）；4.1s 连续鼠标绘画 257–258 个注入点平均 CPU 4.16%；绘制后 Private 71.6–72.2MB、WorkingSet 72.5–72.6MB、7 线程、262 句柄、GDI 25、User 11。对比同机旧 exe（console 子系统、无页面/HUD/快捷键，启动 1344ms）：进入/退出 564/520ms、绘画 CPU 4.17%、Private 71.1MB、WorkingSet 72.5MB——新增 HUD 与历史后绘制 CPU 基本持平、内存约 +0.5–1.1MB；启动差异主要来自旧 exe 的控制台子系统。切换约 0.5s 是窗口重建成本，路线图的「无重建切换模式」仍待做。
+- **HUD 验证**：`hud_probe.ps1` 在 1920×1200（125% DPI，覆盖层物理 1920×1080）上真实鼠标点击各按钮：深蓝粗线中心 `(50,173,255)`，纵向扫描 y±6px 可见深色描边过渡 `(21,21,27)` 与本色；细线（默认细档）中心宽约 3–4px、中线宽约 7px，均带深色描边；点撤销/重做/清空/再撤销与橡皮/画笔均按预期显隐；点 HUD 不落墨。`pass_probe.ps1` 点最右穿透按钮后覆盖层 `WS_EX_TRANSPARENT` 生效、HUD 隐藏，`Alt+Z` 可再次进入。`timing_probe.ps1` 4 次往返（免重建切换）：启动约 584ms、进入约 6–14ms、退出约 4–7ms（探针轮询间隔 1–2ms，含注入按键与消息处理）。HUD 按钮中心按 1536×864 逻辑布局计算后乘 1.25 转物理坐标。
+- **快捷键验证**：`key_probe.ps1` 用真实 `keybd_event` 注入：`Ctrl+Z` 撤掉刚画的红线、`Ctrl+Y` 恢复（红色竖扫 4px）；`]`→中线（6px）、`]]`→粗线（10px）、`[`→回中线；`C` 清空后 `Ctrl+Z` 一次恢复全部；`5` 选蓝并切回画笔（中心 `(50,173,255)`）；`Esc` 回穿透（数毫秒内 `WS_EX_TRANSPARENT` 生效）、`Alt+Z` 再进入且蓝线仍在。穿透模式下书写快捷键会释放，不再截获底层应用按键。`mode_probe.ps1` 还验证了 `Alt+Z` 进入、HUD 穿透按钮、`Esc` 往返与再次 `Alt+Z` 全程 HWND 不变、模式样式位在 `0x082800A8` 与 `0x08200088` 间切换、HUD 像素随模式显隐、书写时落墨而穿透时不落墨。
+- **性能实测（`perf_probe.ps1`，1920×1200 125% DPI 桌面，免重建切换版本两次运行）**：启动到覆盖层窗口 591–605ms；空闲穿透 CPU 0%；`Alt+Z` 进入书写 6.9–8.6ms、退出 8.9–9.3ms（运行期切样式，HWND 不变）；4.1s 连续鼠标绘画 258 个注入点平均 CPU 2.65–5.68%（与重建版 4.16% 同一量级，属采样波动）；绘制后 Private 70.5–70.6MB、WorkingSet 70.3–70.4MB、7 线程、249 句柄、GDI 13、User 15。切换耗时从旧版重建窗口的 519–546ms/532–534ms 降到约 7–9ms（约 60 倍），绘制 CPU 与内存基本持平或略降。启动仍约 0.6s，几乎全部花在 `ui` 首次创建 DComp/D3D12 覆盖层（设备/PSO/队列、DirectWrite、swapchain、glyph atlas）；进程入口到 `Runner.open()` 约 1ms，进程启动到 `main()` 约 50–60ms。WARP 对照（`BLOOD_UI_FORCE_WARP=1`）启动 252ms、进入 139ms、退出 156ms，但绘画 CPU 558%——只适合作为无 GPU 回退，不做默认。
 
 ## 扩展点
 
@@ -142,11 +142,11 @@ HUD 按钮 ───────────────────────
 
 - 新指针语义（例如笔尾擦除）先在 `win/pen_win.c` 里识别并合成对应鼠标消息，再由 `input.blood`/`Msg` 决定语义；领域规则仍留在 `ink.blood`（例如 `erase_at`）。
 - 压力到笔宽的曲线在 `ink.blood` 的 `width_for_pressure`；若要做可配置曲线，常量放 `config.blood` 并补 `ink_tests.blood`。
-- 触屏/手写笔的精准触摸（`PT_PEN` 以外的笔类，如 `PT_PEN` 兼容设备）或 `WM_POINTER` 捕获（`SetPointerCapture`）目前未使用；需要时注意窗口重建后重新 `attach_pen`，并处理 `WM_NCDESTROY`。
+- 触屏/手写笔的精准触摸（`PT_PEN` 以外的笔类，如 `PT_PEN` 兼容设备）或 `WM_POINTER` 捕获（`SetPointerCapture`）目前未使用；若将来窗口被重新创建（例如做多显示器），需要重新 `attach_pen`，并处理 `WM_NCDESTROY`。
 
-### 改进模式切换（P1）
+### 模式切换（已实现，后续可替换为 `ui` 原生接口）
 
-当前重建窗口的做法源于 `ignores_mouse` 只能在开窗时设置。可选方向：升级 `ui` 后使用运行时切换接口；或通过 FFI 调用 `SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ...)` 动态增删 `WS_EX_TRANSPARENT`（需确认与 `ui` 内部窗口状态不冲突）。改动集中在 `main.blood` 的循环与 `overlay.blood`。
+当前由 `win/overlay_win.c` 在现有 HWND 上增删 `WS_EX_LAYERED | WS_EX_TRANSPARENT` 实现免重建切换（见 `overlay.apply_overlay_mode` 与 `main.blood`）。若后续 `ui` 提供运行时 `ignores_mouse`/点击穿透接口，可删掉该垫片与 `OverlayWin` 服务，把 `apply_overlay_mode` 改为调用 `ui` API；`App.applied` 与主循环的就地切换结构可保持不变。
 
 ### 新增工具或快捷键
 
@@ -155,7 +155,7 @@ HUD 按钮 ───────────────────────
 
 ## 决策记录
 
-- **2026-12-24 采用 OverlayHud 覆盖层**：相比标准窗口 + 截图背景，真透明由 DComp 直接合成，点击穿透由 `WS_EX_TRANSPARENT` 完成，无需截屏。代价是 `ignores_mouse` 开窗后不可变，需要重建窗口切换模式。
+- **2026-12-24 采用 OverlayHud 覆盖层**：相比标准窗口 + 截图背景，真透明由 DComp 直接合成，点击穿透由 `WS_EX_TRANSPARENT` 完成，无需截屏。最初受 `ignores_mouse` 开窗后不可变限制需要重建窗口切换模式，2026-12-25 已改为运行期切扩展样式（见下文）。
 - **2026-12-24 同一命名空间多文件而非拆多包**：兄弟文件共享 `priv` 可见性，没有额外 manifest 与授权摩擦；等模块需要独立版本或复用时再升级为子包。
 - **2026-12-24 纯领域 + 薄适配**：所有状态迁移经 `App.handle`，单测不需要窗口宿主；平台行为靠实机验证并记录在本文。
 - **2026-12-24 笔宽字段前置**：`Ink.w` 按每点笔宽存储，压感接入时只替换填充源。
@@ -165,8 +165,9 @@ HUD 按钮 ───────────────────────
 - **2026-12-25 切换热键改为 `Alt+Z`**：Edge/Chrome 在 Windows 上默认占用 `Ctrl+Shift+D`（收藏所有标签页），`RegisterHotKey` 冲突只返回失败；切换主组合改为 `Alt+Z`（`Mods { opt: true }`），保留 `Ctrl+Alt+D` 作备用，橡皮保留 `Ctrl+Shift+E` + `Ctrl+Alt+E`。不改热键系统本身，可诊断/可配置仍留在路线图。
 - **2026-12-25 应用图标走构建后资源写入，不引入 `.rc` 到 Blood 构建**：`ui` 不暴露设置窗口图标的接口，Blood 也没有资源编译/图标字段；在 `scripts/build.ps1` 的 build 步骤之后用 `UpdateResourceW` 写入图标资源，运行期由 `win/icon_win.c` 加载并 `WM_SETICON`。代价是直接裸跑 `blood build` 不会带图标（仓库约定本就用脚本构建）。
 - **2026-12-25 垫片过滤接触期无按键鼠标移动**：`ui.InputKind.Move` 不携带按键状态，系统在笔接触期间补发的光标处 `WM_MOUSEMOVE(wp = 0)` 会被当成悬停移动接到当前笔迹；在 `win/pen_win.c` 的窗口子类中，笔接触期间丢弃无 `MK_LBUTTON` 的 `WM_MOUSEMOVE`，不改 `ui` 依赖。
-- **2026-12-25 批注按窗口/标签页附着**：`page.blood` + `win/page_win.c` 用前台 HWND + 标题哈希生成页面 key，主循环用 `r.sh.every(PAGE_POLL_MS)` 轮询并以 `Msg.Context` 触发 `App.switch_page`，`view` 只绘制当前页；每页保存笔迹并在 `BOARD_LIMIT` 内 LRU 淘汰，空页不占位。切换页面只 `invalidate` 重绘而不重建窗口（模式切换才重建）。工具/颜色仍是全局笔刷。PPT 幻灯片级、URL 级与窗口相对坐标留待后续。
+- **2026-12-25 批注按窗口/标签页附着**：`page.blood` + `win/page_win.c` 用前台 HWND + 标题哈希生成页面 key，主循环用 `r.sh.every(PAGE_POLL_MS)` 轮询并以 `Msg.Context` 触发 `App.switch_page`，`view` 只绘制当前页；每页保存笔迹并在 `BOARD_LIMIT` 内 LRU 淘汰，空页不占位。切换页面与模式切换都只 `invalidate` 重绘/就地改样式，不重建窗口。工具/颜色仍是全局笔刷。PPT 幻灯片级、URL 级与窗口相对坐标留待后续。
 - **2026-12-25 构建脚本翻 PE 子系统为 GUI**：Blood 0.0.22 默认产出 console 子系统 exe，直接启动会开控制台并抢前台焦点，破坏“前台窗口即被批注页面”的前提；在 `scripts/build.ps1` build 后原地把 Subsystem 从 3 改为 2，不改 Blood 工具链。
 - **2026-12-25 OneNote 风格 HUD 与工具语义**：工具/颜色/笔宽按“选中的笔”处理（选颜色或笔宽切回画笔、工具与颜色跨页全局保持），HUD 改为顶部居中窄胶囊 + 自绘图标/色点 + 选中/置灰反馈；清空、橡皮、撤销/重做按页记录为可回放的历史（`History` 拥有被移走的笔画，撤销/重做零拷贝），每页 `PageInk` 快照把历史一起保存。笔宽改三档（细/中/粗，默认细），每段描边+本色两次绘制，因此页面预算降到 120 段以适配 `ui.canvas` 256 上限。橡皮一次拖动中每批删除各占一步历史（未做手势级合并）。
 - **2026-12-25 书写快捷键走自有热键垫片**：`OverlayHud` 无法获得键盘焦点（`WS_EX_NOACTIVATE`），且 `ui` 0.0.22 每窗 `MAX_HOTKEYS = 16` 放不下全局 + 书写模式全部快捷键。因此新增 `shortcut.blood` + `win/shortcut_win.c`，直接用根包 FFI `RegisterHotKey` 到同一个覆盖层 HWND（id 10..23，不占用 `ui` 的热键表），只在书写模式注册、穿透时 `UnregisterHotKey`；`WM_HOTKEY` 由 `ui` 的窗口过程转成 `KeyIn.Hotkey`，`view.bind_keys` 统一绑定 hotkey id。物理 Ctrl 用 `Mods { cmd: true }`（`Mods.ctrl` 是 Win 键）。代价是书写模式会全局截获这些键（符合批注模态语义）。快捷键注册失败仍按单个组合忽略、HUD 可点。
+- **2026-12-25 无重建切换模式**：`ui` 0.0.22 仍把 `ignores_mouse` 当作开窗属性，但实际效果只是开窗时给窗口加 `WS_EX_LAYERED | WS_EX_TRANSPARENT`。改为始终以 `ignores_mouse = false` 开窗，在 `win/overlay_win.c` 中对同一个 HWND `SetWindowLongPtrW(GWL_EXSTYLE)` 增删这两个样式并 `SetWindowPos(SWP_FRAMECHANGED)`；`ToggleMode` 不再清 `hot_handle`，主循环就地切换样式与书写快捷键并 `invalidate`。实测 HWND 全程不变，`Alt+Z`/`Esc`/HUD 穿透按钮往返 3–14ms（旧版重建约 0.5s），DComp 呈现、HUD 重绘、点击穿透、落墨与快捷键均正常；代价是依赖 `ui_win_hwnd_for_host` 私有符号，升级 `ui` 需回归。
 - **2026-12-25 压感走根包 FFI 垫片而不 fork `ui`**：`package.blood` 的 `ffi.windows` 直接编译 `win/pen_win.c` 并链接 `user32`；垫片子类化覆盖层窗口，把 `WM_POINTER` 笔输入同步合成为 `ui` 已有的鼠标消息，并用环形缓冲 + `time_ns`（容差 2ms、样本消费一次）把压力配对回 `InputEvent`。这样不改 `.blood/pkgs/`、不依赖 `ui` 升级，鼠标速度回退与领域模型保持原样。代价是依赖 `ui` 私有 C 符号 `ui_win_hwnd_for_host` 与 `blood_ui_now_ns`（已由 `package.blood` 固定工具链版本约束，升级 `ui` 时需回归验证）。触摸消息被吞掉，避免 Windows 把手指/手掌提升为鼠标导致误画。

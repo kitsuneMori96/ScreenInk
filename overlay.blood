@@ -1,23 +1,35 @@
 namespace screenink
 
-// Platform adapter: overlay window specification and process-wide hotkey registration. These
-// are the only places that encode `ignores_mouse` lifecycle and Win32 hotkey details.
+// Platform adapter: overlay window specification, runtime click-through toggle and process-wide
+// hotkey registration. These are the only places that encode `ignores_mouse` lifecycle and
+// Win32 hotkey details.
 
-/// Full-screen transparent HUD. `interactive = true` captures pointer input for drawing;
-/// `interactive = false` sets `ignores_mouse` so clicks reach whatever is underneath.
-///
-/// Note: `ignores_mouse` is fixed when the window opens. Switching modes therefore closes and
-/// reopens the overlay (see the main loop in `main.blood`); `App.interactive` is the desired
-/// mode and `App.applied` the mode the currently open window was created with.
-pub fn overlay_spec(interactive: bool) -> ui.app.WindowSpec {
+extern service OverlayWin {
+    fn set_click_through(host: u64, enabled: i32) -> i32 = "screenink_overlay_set_click_through"
+}
+
+/// Full-screen transparent HUD. The window always opens interactive (`ignores_mouse = false`):
+/// `ui`'s ignore flag is open-time and would also make `WM_NCHITTEST` permanently return
+/// `HTTRANSPARENT`. Pass-through is applied to the live HWND instead (see `apply_overlay_mode`),
+/// so switching modes never destroys the DComposition/D3D12 surface or changes the HWND.
+pub fn overlay_spec() -> ui.app.WindowSpec {
     ui.app.WindowSpec {
         kind: .OverlayHud {
             size: ui.app.Size.new(SCREEN_W, SCREEN_H),
             origin: .Some(ui.app.Point.new(0.0, 0.0)),
-            ignores_mouse: !interactive,
+            ignores_mouse: false,
             visible: true
         }
     }
+}
+
+/// Applies the desired mode to the live overlay window behind `host`: interactive captures
+/// pointer input for drawing; pass-through adds `WS_EX_LAYERED | WS_EX_TRANSPARENT` so clicks
+/// reach whatever is underneath. Failure is non-fatal: the window keeps its previous capture
+/// state and the HUD/hotkeys keep working.
+pub fn apply_overlay_mode(host: u64, interactive: bool) needs { OverlayWin } {
+    let enabled = if interactive { 0i32 } else { 1i32 }
+    let _ = OverlayWin.set_click_through(host, enabled)
 }
 
 /// Registers the global hotkeys on the raw window handle `hwnd`: `Alt+Z` (toggle) with

@@ -23,7 +23,7 @@ test "app starts in pass-through with an empty document" {
     assert !a.doc.is_drawing()
 }
 
-test "ToggleMode flips the overlay mode, ends the gesture and forgets the hotkey handle" {
+test "ToggleMode flips the overlay mode, ends the gesture and keeps the window handle" {
     let a = App.new()
     a.handle(.Down { x: 1.0, y: 2.0, t: 0u64, pressure: .None })
     assert a.doc.is_drawing()
@@ -32,7 +32,8 @@ test "ToggleMode flips the overlay mode, ends the gesture and forgets the hotkey
     a.handle(.ToggleMode)
     assert a.interactive
     assert !a.doc.is_drawing()
-    assert a.hot_handle == 0u64
+    // The live overlay window is kept, so the handle/hotkey registration stays valid.
+    assert a.hot_handle == 77u64
     // Ink is kept while the overlay switches mode.
     assert a.doc.stroke_count() == 1u64
 
