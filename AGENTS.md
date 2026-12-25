@@ -26,7 +26,7 @@ Start here: `README.md`（功能/操作/限制）、`CONTRIBUTING.md`（约定/�
 - `pen.blood`：Win32 笔输入 FFI 封装（`extern service PenWin`：`attach/detach/set_hud_rect/queue_len/queue_kind/queue_time/queue_x/queue_y/queue_pressure/queue_flags/queue_consume`）、压力归一化、`decode_pen_mods`
 - `win/pen_win.c`：覆盖层窗口子类化垫片；`WM_POINTER` 笔输入（含 `GetPointerPenInfoHistory` 历史回放）按样本写入 512 项无损队列（逻辑坐标、QPC 时间戳、原始压力、侧键标志）并 `ui_win_post_wake` 唤醒主循环；HUD 矩形内接触/悬停转发为鼠标消息；零压力接触状态机（缓冲 64 点：压力上升回放落笔，80ms + 6px 转平移，短按忽略）；第一侧键临时橡皮 / `THIRDBUTTON` 平移；吞掉 `PT_TOUCH` 与接触/手势期无按键鼠标移动；依赖 `ui` 的 C 符号 `ui_win_hwnd_for_host`/`blood_ui_now_ns`/`blood_ui_ui_scale`/`ui_win_post_wake`，由 `package.blood` 根包 `ffi` 编译并链接 `user32`
 - `tray.blood`：系统托盘 FFI 封装（`extern service TrayWin`：`attach/detach/set_state/poll_event`）与 `TRAY_EVENT_TOGGLE/QUIT` 常量
-- `win/tray_win.c`：托盘垫片；隐藏顶层窗口 `ScreenInkTrayWindowClass` + `Shell_NotifyIconW`（ID 101 图标、带主快捷键提示的模式 tooltip、启动/退出气泡、左键切换、右键 `TPM_RETURNCMD` 菜单与「快捷键说明」灰显子菜单、`TaskbarCreated` 重加图标、命令队列 + `ui_win_post_wake`）；退出时退出气泡停留约 1.8s 再删图标；依赖 `ui` 的 C 符号 `ui_win_post_wake`，由 `package.blood` 根包 `ffi` 编译并链接 `user32`/`shell32`
+- `win/tray_win.c`：托盘垫片；隐藏顶层窗口 `ScreenInkTrayWindowClass` + `Shell_NotifyIconW`（ID 101 图标、悬停多行完整快捷键模式 tooltip、启动/退出气泡、左键切换、右键 `TPM_RETURNCMD` 菜单与「快捷键说明」灰显子菜单、`TaskbarCreated` 重加图标、命令队列 + `ui_win_post_wake`）；退出时退出气泡停留约 1.8s 再删图标；依赖 `ui` 的 C 符号 `ui_win_post_wake`，由 `package.blood` 根包 `ffi` 编译并链接 `user32`/`shell32`
 - `config.blood`：所有可调常量（笔宽三档、描边、压感死区/gamma/平滑、最小采样间距、HUD 命中边距、撤销上限、分页预算、热键 id/VK、HUD 尺寸）；`palette.blood`：`INK_*`、`ink_color`、描边与 HUD 配色
 - `ink_tests.blood` / `palette_tests.blood` / `app_tests.blood` / `pen_tests.blood` / `view_tests.blood`：纯逻辑单测（同命名空间，各文件容差辅助函数不能重名：`approx`/`approx_app`/`approx_pen`/`approx_view`）
 

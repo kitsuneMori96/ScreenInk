@@ -63,10 +63,18 @@ static uint32_t g_event_head;
 static uint32_t g_event_tail;
 static uint32_t g_event_count;
 
+// Hover tooltip lists the full shortcut reference directly (multiline, CRLF) so users do not need
+// to open the menu; keep each string under the 127-character `szTip` limit.
 static const wchar_t *tray_tip_text(bool interactive) {
     return interactive
-        ? L"ScreenInk \u00B7 \u4E66\u5199\u6A21\u5F0F | Alt+Z \u56DE\u7A7F\u900F \u00B7 Ctrl+Shift+E \u6A61\u76AE \u00B7 \u53F3\u952E\u67E5\u770B\u5FEB\u6377\u952E"
-        : L"ScreenInk \u00B7 \u7A7F\u900F\u6A21\u5F0F | Alt+Z \u5F00\u59CB\u4E66\u5199 \u00B7 Ctrl+Shift+E \u6A61\u76AE \u00B7 \u53F3\u952E\u67E5\u770B\u5FEB\u6377\u952E";
+        ? L"ScreenInk \u00B7 \u4E66\u5199\u6A21\u5F0F\r\n"
+          L"Alt+Z \u9000\u51FA\u4E66\u5199 \u00B7 Esc \u56DE\u7A7F\u900F \u00B7 Ctrl+Shift+E \u6A61\u76AE\r\n"
+          L"B \u753B\u7B14 \u00B7 E \u6A61\u76AE \u00B7 C \u6E05\u7A7A\r\n"
+          L"Ctrl+Z/Y \u64A4\u9500/\u91CD\u505A \u00B7 [ ] \u7B14\u5BBD \u00B7 1-6 \u989C\u8272"
+        : L"ScreenInk \u00B7 \u7A7F\u900F\u6A21\u5F0F\r\n"
+          L"Alt+Z \u5F00\u59CB\u4E66\u5199 \u00B7 Ctrl+Shift+E \u6A61\u76AE\r\n"
+          L"\u4E66\u5199\uFF1AB \u753B\u7B14 \u00B7 E \u6A61\u76AE \u00B7 C \u6E05\u7A7A\r\n"
+          L"Ctrl+Z/Y \u64A4\u9500/\u91CD\u505A \u00B7 [ ] \u7B14\u5BBD \u00B7 1-6 \u989C\u8272 \u00B7 Esc \u56DE\u7A7F\u900F";
 }
 
 // Adds a `快捷键说明` submenu with read-only shortcut reference rows. Kept as a submenu so the
