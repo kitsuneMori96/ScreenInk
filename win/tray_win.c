@@ -65,8 +65,26 @@ static uint32_t g_event_count;
 
 static const wchar_t *tray_tip_text(bool interactive) {
     return interactive
-        ? L"ScreenInk \u00B7 \u4E66\u5199\u6A21\u5F0F\uFF08Alt+Z \u9000\u51FA\u4E66\u5199\uFF09"
-        : L"ScreenInk \u00B7 \u7A7F\u900F\u6A21\u5F0F\uFF08Alt+Z \u5F00\u59CB\u4E66\u5199\uFF09";
+        ? L"ScreenInk \u00B7 \u4E66\u5199\u6A21\u5F0F | Alt+Z \u56DE\u7A7F\u900F \u00B7 Ctrl+Shift+E \u6A61\u76AE \u00B7 \u53F3\u952E\u67E5\u770B\u5FEB\u6377\u952E"
+        : L"ScreenInk \u00B7 \u7A7F\u900F\u6A21\u5F0F | Alt+Z \u5F00\u59CB\u4E66\u5199 \u00B7 Ctrl+Shift+E \u6A61\u76AE \u00B7 \u53F3\u952E\u67E5\u770B\u5FEB\u6377\u952E";
+}
+
+// Adds a `快捷键说明` submenu with read-only shortcut reference rows. Kept as a submenu so the
+// hints stay reachable even when Windows suppresses notification balloons.
+static void tray_add_shortcut_menu(HMENU menu) {
+    HMENU help = CreatePopupMenu();
+    if (help == NULL) return;
+    AppendMenuW(help, MF_STRING | MF_GRAYED, 0u, L"\u4E66\u5199 / \u7A7F\u900F\tAlt+Z / Ctrl+Alt+D");
+    AppendMenuW(help, MF_STRING | MF_GRAYED, 0u, L"\u6A61\u76AE\tCtrl+Shift+E / Ctrl+Alt+E");
+    AppendMenuW(help, MF_STRING | MF_GRAYED, 0u, L"\u753B\u7B14 / \u6A61\u76AE\tB / E");
+    AppendMenuW(help, MF_STRING | MF_GRAYED, 0u, L"\u6E05\u7A7A\u5F53\u524D\u9875\tC");
+    AppendMenuW(help, MF_STRING | MF_GRAYED, 0u, L"\u64A4\u9500 / \u91CD\u505A\tCtrl+Z / Ctrl+Y");
+    AppendMenuW(help, MF_STRING | MF_GRAYED, 0u, L"\u7B14\u5BBD\u8C03\u7EC6 / \u8C03\u7C97\t[ / ]");
+    AppendMenuW(help, MF_STRING | MF_GRAYED, 0u, L"\u989C\u8272 1-6\t1 \u2026 6");
+    AppendMenuW(help, MF_STRING | MF_GRAYED, 0u, L"\u56DE\u7A7F\u900F\u6A21\u5F0F\tEsc");
+    if (!AppendMenuW(menu, MF_POPUP, (UINT_PTR)help, L"\u5FEB\u6377\u952E\u8BF4\u660E")) {
+        (void)DestroyMenu(help);
+    }
 }
 
 static void tray_copy_w(wchar_t *dst, size_t cap, const wchar_t *src) {
@@ -158,6 +176,8 @@ static void tray_show_menu(HWND hwnd) {
     g_menu_open = true;
     UINT toggle_flags = MF_STRING | (g_interactive ? MF_CHECKED : 0u);
     AppendMenuW(menu, toggle_flags, TRAY_MENU_TOGGLE, L"\u4E66\u5199\u6A21\u5F0F (Alt+Z)");
+    AppendMenuW(menu, MF_SEPARATOR, 0u, NULL);
+    tray_add_shortcut_menu(menu);
     AppendMenuW(menu, MF_SEPARATOR, 0u, NULL);
     AppendMenuW(menu, MF_STRING, TRAY_MENU_QUIT, L"\u9000\u51FA ScreenInk");
 
@@ -287,8 +307,9 @@ int32_t screenink_tray_attach(uint64_t host, int32_t interactive) {
     (void)tray_show_balloon(
         L"ScreenInk",
         L"ScreenInk \u5DF2\u5728\u6258\u76D8\u8FD0\u884C\uFF1A\u6309 Alt+Z \u6216\u70B9\u51FB"
-        L"\u6258\u76D8\u56FE\u6807\u5F00\u59CB\u4E66\u5199\uFF1B\u53F3\u952E\u6258\u76D8\u56FE\u6807"
-        L"\u53EF\u9000\u51FA\u3002",
+        L"\u6258\u76D8\u56FE\u6807\u5F00\u59CB\u4E66\u5199\uFF1B\u4E66\u5199\u6A21\u5F0F\u53EF\u7528"
+        L"B/E/C\u3001Ctrl+Z/Y\u3001[ ]\u30011-6\u3001Esc\uFF1B\u53F3\u952E\u6258\u76D8"
+        L"\u67E5\u770B\u5168\u90E8\u5FEB\u6377\u952E\u4E0E\u9000\u51FA\u3002",
         NIIF_INFO
     );
     return 1;
