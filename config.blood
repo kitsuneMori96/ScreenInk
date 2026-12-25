@@ -107,6 +107,11 @@ pub const VK_OEM_4: u64 = 0xDBu64 // [
 pub const VK_OEM_6: u64 = 0xDDu64 // ]
 pub const VK_ESCAPE: u64 = 0x1Bu64
 
+/// How often (nanoseconds) the main loop retries global / drawing-mode hotkeys that could not be
+/// registered yet, for example while a previous ScreenInk instance is still showing its exit
+/// balloon and holding `Alt+Z`, or another app temporarily owns a combo.
+pub const HOTKEY_RETRY_NS: u64 = 1_000_000_000u64
+
 /// How often (milliseconds) the overlay samples the foreground window/title to decide which
 /// page's ink to show. Small enough to feel instant after Alt+Tab/tab switches, cheap enough to
 /// wake the event loop only a few times per second while pass-through.
@@ -142,3 +147,11 @@ pub const HUD_SIZE_DOT_THIN: f32 = 2.0
 pub const HUD_SIZE_DOT_MEDIUM: f32 = 3.3
 pub const HUD_SIZE_DOT_THICK: f32 = 4.7
 pub const HUD_SIZE_RING_R: f32 = 10.0
+/// Hover shortcut tooltip shown just under the hovered HUD control.
+pub const HUD_TIP_GAP: f32 = 6.0
+pub const HUD_TIP_PAD_X: f32 = 10.0
+pub const HUD_TIP_PAD_Y: f32 = 5.0
+pub const HUD_TIP_RADIUS: f32 = 8.0
+pub const HUD_TIP_FONT_PT: f32 = 12.0
+/// Minimum distance the tooltip keeps from the left/right screen edges.
+pub const HUD_TIP_MARGIN: f32 = 8.0

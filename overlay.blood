@@ -32,19 +32,58 @@ pub fn apply_overlay_mode(host: u64, interactive: bool) needs { OverlayWin } {
     let _ = OverlayWin.set_click_through(host, enabled)
 }
 
-/// Registers the global hotkeys on the raw window handle `hwnd`: `Alt+Z` (toggle) with
-/// `Ctrl+Alt+D` as fallback, and `Ctrl+Shift+E` / `Ctrl+Alt+E` (eraser). A failed registration
-/// (for example when Edge/Chrome already owns `Ctrl+Shift+D`) is non-fatal and independent per
-/// combo: the other combos still work, and the toolbar and in-window shortcuts keep working.
+/// Bitmask of the global hotkeys that are currently registered (see `register_hotkeys`).
+pub const HOTKEY_MASK_NONE: u32 = 0u32;
+pub const HOTKEY_MASK_TOGGLE: u32 = 1u32;
+pub const HOTKEY_MASK_TOGGLE_ALT: u32 = 2u32;
+pub const HOTKEY_MASK_ERASER: u32 = 4u32;
+pub const HOTKEY_MASK_ERASER_ALT: u32 = 8u32;
+pub const HOTKEY_MASK_ALL: u32 = 15u32;
+
+/// Registers every global hotkey on `hwnd` that is not already set in `registered`: `Alt+Z`
+/// (toggle) with `Ctrl+Alt+D` as fallback, and `Ctrl+Shift+E` / `Ctrl+Alt+E` (eraser). Returns the
+/// updated bitmask. A failed registration (for example when Edge/Chrome already owns
+/// `Ctrl+Shift+D`, or a previous ScreenInk instance still holds the combo while exiting) is
+/// non-fatal and independent per combo; the main loop retries missing bits without disturbing the
+/// ones that already work, and the toolbar and in-window shortcuts keep working.
 //
 // `mac_mod_bits` names follow macOS: `cmd` is Ctrl, `shift` is Shift and `opt` is Alt on
 // Windows (`Mods.ctrl` is the Windows key). A plain `Alt+Z` is `Mods { opt: true }`.
-pub fn register_hotkeys(hwnd: u64) needs { ui.WindowHost } {
+pub fn register_hotkeys(hwnd: u64, registered: u32) -> u32 needs { ui.WindowHost } {
     let alt = ui.engine.mac_mod_bits(ui.Mods { opt: true }).to_u64()
     let ctrl_shift = ui.engine.mac_mod_bits(ui.Mods { ctrl: true, shift: true }).to_u64()
     let ctrl_alt = ui.engine.mac_mod_bits(ui.Mods { cmd: true, opt: true }).to_u64()
-    let _ = ui.WindowHost.register_hotkey(hwnd, HOTKEY_TOGGLE.to_u64(), VK_Z, alt)
-    let _ = ui.WindowHost.register_hotkey(hwnd, HOTKEY_TOGGLE_ALT.to_u64(), VK_D, ctrl_alt)
-    let _ = ui.WindowHost.register_hotkey(hwnd, HOTKEY_ERASER.to_u64(), VK_E, ctrl_shift)
-    let _ = ui.WindowHost.register_hotkey(hwnd, HOTKEY_ERASER_ALT.to_u64(), VK_E, ctrl_alt)
+    let mask = registered
+    if (mask & HOTKEY_MASK_TOGGLE) == 0u32 {
+        if ui.WindowHost.register_hotkey(hwnd, HOTKEY_TOGGLE.to_u64(), VK_Z, alt) != 0u64 {
+            mask = mask | HOTKEY_MASK_TOGGLE
+        }
+    }
+    if (mask & HOTKEY_MASK_TOGGLE_ALT) == 0u32 {
+        if ui.WindowHost.register_hotkey(hwnd, HOTKEY_TOGGLE_ALT.to_u64(), VK_D, ctrl_alt) != 0u64 {
+            mask = mask | HOTKEY_MASK_TOGGLE_ALT
+        }
+    }
+    if (mask & HOTKEY_MASK_ERASER) == 0u32 {
+        if ui.WindowHost.register_hotkey(hwnd, HOTKEY_ERASER.to_u64(), VK_E, ctrl_shift) != 0u64 {
+            mask = mask | HOTKEY_MASK_ERASER
+        }
+    }
+    if (mask & HOTKEY_MASK_ERASER_ALT) == 0u32 {
+        if ui.WindowHost.register_hotkey(hwnd, HOTKEY_ERASER_ALT.to_u64(), VK_E, ctrl_alt) != 0u64 {
+            mask = mask | HOTKEY_MASK_ERASER_ALT
+        }
+    }
+    mask
+}
+
+/// Releases the global hotkeys on `hwnd`. Called before the tray exit balloon keeps the process
+/// alive for ~1.8s so an immediately relaunched instance can register `Alt+Z` right away.
+pub fn unregister_hotkeys(hwnd: u64) needs { ui.WindowHost } {
+    // Ignoring failures is intentional: a combo that was never registered (owned by another app)
+    // simply has nothing to release.
+    let _ = ui.WindowHost.unregister_hotkey(hwnd, HOTKEY_TOGGLE.to_u64())
+    let _ = ui.WindowHost.unregister_hotkey(hwnd, HOTKEY_TOGGLE_ALT.to_u64())
+    let _ = ui.WindowHost.unregister_hotkey(hwnd, HOTKEY_ERASER.to_u64())
+    let _ = ui.WindowHost.unregister_hotkey(hwnd, HOTKEY_ERASER_ALT.to_u64())
 }

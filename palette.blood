@@ -79,3 +79,17 @@ pub fn hud_accent_tint_hover() -> ui.Color {
 pub fn hud_accent_tint_pressed() -> ui.Color {
     ui.Color.srgb(255u8, 107u8, 94u8, 0.36)
 }
+
+/// Hover shortcut tooltip below the HUD: near-opaque graphite chip with a faint rim and bright
+/// text so it stays readable over light slides and dark video alike.
+pub fn hud_tip_bg() -> ui.Color {
+    ui.Color.srgb(16u8, 16u8, 22u8, 0.96)
+}
+
+pub fn hud_tip_border() -> ui.Color {
+    ui.Color.srgb(255u8, 255u8, 255u8, 0.14)
+}
+
+pub fn hud_tip_text() -> ui.Color {
+    ui.Color.srgb(240u8, 240u8, 246u8, 1.0)
+}

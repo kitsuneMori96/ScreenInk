@@ -26,6 +26,144 @@ pub fn hud_bounds() -> (f32, f32, f32, f32) {
     (x0, y0, x1, y1)
 }
 
+/// Child slots of the HUD capsule row in declaration order (buttons, separators and swatches):
+/// 19 children separated by 18 `HUD_GAP`s inside `HUD_PAD_X` padding. Keep in sync with `hud`.
+pub const HUD_SLOT_COUNT: u64 = 19u64;
+
+priv const HUD_SLOT_PEN: u64 = 0u64;
+priv const HUD_SLOT_ERASER: u64 = 1u64;
+priv const HUD_SLOT_DIV_TOOLS: u64 = 2u64;
+priv const HUD_SLOT_THIN: u64 = 3u64;
+priv const HUD_SLOT_MEDIUM: u64 = 4u64;
+priv const HUD_SLOT_THICK: u64 = 5u64;
+priv const HUD_SLOT_DIV_SIZE: u64 = 6u64;
+priv const HUD_SLOT_RED: u64 = 7u64;
+priv const HUD_SLOT_DIV_COLOR: u64 = 13u64;
+priv const HUD_SLOT_UNDO: u64 = 14u64;
+priv const HUD_SLOT_REDO: u64 = 15u64;
+priv const HUD_SLOT_CLEAR: u64 = 16u64;
+priv const HUD_SLOT_DIV_ACTIONS: u64 = 17u64;
+priv const HUD_SLOT_PASS: u64 = 18u64;
+
+/// Fixed width of HUD child `slot` (mirrors the widths passed in `hud`).
+priv fn hud_slot_width(slot: u64) -> f32 {
+    match slot {
+        0u64 | 1u64 | 14u64 | 15u64 | 16u64 | 18u64 => HUD_BTN_W
+        2u64 | 6u64 | 13u64 | 17u64 => HUD_DIVIDER_W
+        3u64 | 4u64 | 5u64 => HUD_SIZE_W
+        _ => {
+            if slot >= HUD_SLOT_RED && slot < HUD_SLOT_DIV_COLOR {
+                HUD_DOT_SIZE
+            } else {
+                0.0
+            }
+        }
+    }
+}
+
+/// Stable declaration key for HUD child `slot` (`""` for separators).
+priv fn hud_slot_key(slot: u64) -> str {
+    match slot {
+        0u64 => "tool-pen"
+        1u64 => "tool-eraser"
+        3u64 => "size-thin"
+        4u64 => "size-medium"
+        5u64 => "size-thick"
+        7u64 => "c-red"
+        8u64 => "c-yellow"
+        9u64 => "c-green"
+        10u64 => "c-cyan"
+        11u64 => "c-blue"
+        12u64 => "c-white"
+        14u64 => "act-undo"
+        15u64 => "act-redo"
+        16u64 => "act-clear"
+        18u64 => "act-pass"
+        _ => ""
+    }
+}
+
+/// Tooltip / a11y label for HUD child `slot` (tool name plus shortcut; `""` for separators).
+priv fn hud_slot_label(slot: u64) -> str {
+    match slot {
+        0u64 => "Pen [B]"
+        1u64 => "Eraser [E / Ctrl+Alt+E]"
+        3u64 => "Thin pen ( [ )"
+        4u64 => "Medium pen ( [ / ] )"
+        5u64 => "Thick pen ( ] )"
+        7u64 => "Red [1]"
+        8u64 => "Yellow [2]"
+        9u64 => "Green [3]"
+        10u64 => "Cyan [4]"
+        11u64 => "Blue [5]"
+        12u64 => "White [6]"
+        14u64 => "Undo [Ctrl+Z]"
+        15u64 => "Redo [Ctrl+Y]"
+        16u64 => "Clear [C]"
+        18u64 => "Pass-through [Alt+Z]"
+        _ => ""
+    }
+}
+
+/// Screen-space x of the horizontal center of HUD child `slot`, mirroring the capsule row layout
+/// (centered capsule, `HUD_PAD_X` padding, fixed child widths, 18 `HUD_GAP`s).
+pub fn hud_slot_center_x(slot: u64) -> f32 {
+    let children_w = HUD_BTN_W * 2.0
+        + HUD_DIVIDER_W
+        + HUD_SIZE_W * 3.0
+        + HUD_DIVIDER_W
+        + HUD_DOT_SIZE * 6.0
+        + HUD_DIVIDER_W
+        + HUD_BTN_W * 3.0
+        + HUD_DIVIDER_W
+        + HUD_BTN_W
+    let capsule_w = children_w + HUD_GAP * 18.0 + HUD_PAD_X * 2.0
+    let s = if slot < HUD_SLOT_COUNT { slot } else { HUD_SLOT_COUNT - 1u64 }
+    let x = (SCREEN_W - capsule_w) * 0.5 + HUD_PAD_X
+    let lead: f32 = 0.0
+    let i: u64 = 0u64
+    while i < s {
+        lead += hud_slot_width(i) + HUD_GAP
+        i += 1u64
+    }
+    x + lead + hud_slot_width(s) * 0.5
+}
+
+/// Top-left x of a hover tooltip `tip_w` wide centered under the button at `center_x`, clamped
+/// inside `HUD_TIP_MARGIN` on both screen edges.
+pub fn hud_tip_x(center_x: f32, tip_w: f32) -> f32 {
+    let w = if tip_w < 0.0 { 0.0 } else { tip_w }
+    let min_x = HUD_TIP_MARGIN
+    let max_x = SCREEN_W - HUD_TIP_MARGIN - w
+    let ideal = center_x - w * 0.5
+    if ideal < min_x {
+        min_x
+    } else if ideal > max_x {
+        if max_x < min_x { min_x } else { max_x }
+    } else {
+        ideal
+    }
+}
+
+/// Top-left y of the hover tooltip: just below the capsule with `HUD_TIP_GAP`.
+pub fn hud_tip_y() -> f32 {
+    HUD_TOP + HUD_BTN_H + HUD_PAD_Y * 2.0 + HUD_TIP_GAP
+}
+
+/// Returns which HUD child slot is `hovered` under `hud_id` (the capsule row scope), or
+/// `HUD_SLOT_COUNT` when the pointer is not on a labelled HUD button/swatch.
+priv fn hud_slot_under(hovered: ui.Id, hud_id: ui.Id) -> u64 {
+    let slot: u64 = 0u64
+    while slot < HUD_SLOT_COUNT {
+        let label = hud_slot_label(slot)
+        if label != "" && hovered == hud_id.child(hud_slot_key(slot)) {
+            return slot
+        }
+        slot += 1u64
+    }
+    HUD_SLOT_COUNT
+}
+
 /// Top-level view: full-screen ink canvas, in-window shortcuts, and the top-center HUD capsule
 /// while drawing.
 pub fn draw(app: App, mut v: ui.View<Msg>) {
@@ -132,11 +270,11 @@ priv fn hud(mut v: ui.View<Msg>, app: App) {
 
             // Tools: pen and eraser keep a selected state (OneNote-like "current pen").
             let pen_color = if pen_on { hud_accent() } else { hud_icon() }
-            hud_button(mut v, "tool-pen", HUD_BTN_W, if pen_on { selected_style } else { regular_style }, .Pen, pen_on, "Pen [B]", |mut c| {
+            hud_button(mut v, hud_slot_key(HUD_SLOT_PEN), HUD_BTN_W, if pen_on { selected_style } else { regular_style }, .Pen, pen_on, hud_slot_label(HUD_SLOT_PEN), |mut c| {
                 paint_icon_pen(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, pen_color)
             })
             let eraser_color = if eraser_on { hud_accent() } else { hud_icon() }
-            hud_button(mut v, "tool-eraser", HUD_BTN_W, if eraser_on { selected_style } else { regular_style }, .Eraser, eraser_on, "Eraser [E / Ctrl+Alt+E]", |mut c| {
+            hud_button(mut v, hud_slot_key(HUD_SLOT_ERASER), HUD_BTN_W, if eraser_on { selected_style } else { regular_style }, .Eraser, eraser_on, hud_slot_label(HUD_SLOT_ERASER), |mut c| {
                 paint_icon_eraser(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, eraser_color)
             })
 
@@ -146,13 +284,13 @@ priv fn hud(mut v: ui.View<Msg>, app: App) {
             let size = app.doc.size()
             let thin_on = size is .Thin
             let thin_color = if thin_on { hud_accent() } else { hud_icon() }
-            hud_size_button(mut v, "size-thin", if thin_on { selected_style } else { regular_style }, .Thin, thin_on, "Thin pen ( [ )", HUD_SIZE_DOT_THIN, thin_color)
+            hud_size_button(mut v, hud_slot_key(HUD_SLOT_THIN), if thin_on { selected_style } else { regular_style }, .Thin, thin_on, hud_slot_label(HUD_SLOT_THIN), HUD_SIZE_DOT_THIN, thin_color)
             let medium_on = size is .Medium
             let medium_color = if medium_on { hud_accent() } else { hud_icon() }
-            hud_size_button(mut v, "size-medium", if medium_on { selected_style } else { regular_style }, .Medium, medium_on, "Medium pen ( [ / ] )", HUD_SIZE_DOT_MEDIUM, medium_color)
+            hud_size_button(mut v, hud_slot_key(HUD_SLOT_MEDIUM), if medium_on { selected_style } else { regular_style }, .Medium, medium_on, hud_slot_label(HUD_SLOT_MEDIUM), HUD_SIZE_DOT_MEDIUM, medium_color)
             let thick_on = size is .Thick
             let thick_color = if thick_on { hud_accent() } else { hud_icon() }
-            hud_size_button(mut v, "size-thick", if thick_on { selected_style } else { regular_style }, .Thick, thick_on, "Thick pen ( ] )", HUD_SIZE_DOT_THICK, thick_color)
+            hud_size_button(mut v, hud_slot_key(HUD_SLOT_THICK), if thick_on { selected_style } else { regular_style }, .Thick, thick_on, hud_slot_label(HUD_SLOT_THICK), HUD_SIZE_DOT_THICK, thick_color)
 
             hud_separator(mut v, "div-size", divider_style)
 
@@ -162,7 +300,8 @@ priv fn hud(mut v: ui.View<Msg>, app: App) {
             while i < 6u64 {
                 let on = ink == i.to_u8()
                 let c = ink_color(i.to_u8())
-                hud_color_button(mut v, color_key(i), if on { selected_style } else { regular_style }, i.to_u8(), on, color_label(i), c)
+                let slot = HUD_SLOT_RED + i
+                hud_color_button(mut v, hud_slot_key(slot), if on { selected_style } else { regular_style }, i.to_u8(), on, hud_slot_label(slot), c)
                 i += 1u64
             }
 
@@ -171,30 +310,91 @@ priv fn hud(mut v: ui.View<Msg>, app: App) {
             // Undo / redo / clear: dimmed when there is nothing to act on.
             let can_undo = app.doc.can_undo()
             let undo_color = if can_undo { hud_icon() } else { hud_icon_muted() }
-            hud_button(mut v, "act-undo", HUD_BTN_W, regular_style, .Undo, false, "Undo [Ctrl+Z]", |mut c| {
+            hud_button(mut v, hud_slot_key(HUD_SLOT_UNDO), HUD_BTN_W, regular_style, .Undo, false, hud_slot_label(HUD_SLOT_UNDO), |mut c| {
                 paint_icon_undo(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, undo_color)
             })
             let can_redo = app.doc.can_redo()
             let redo_color = if can_redo { hud_icon() } else { hud_icon_muted() }
-            hud_button(mut v, "act-redo", HUD_BTN_W, regular_style, .Redo, false, "Redo [Ctrl+Y]", |mut c| {
+            hud_button(mut v, hud_slot_key(HUD_SLOT_REDO), HUD_BTN_W, regular_style, .Redo, false, hud_slot_label(HUD_SLOT_REDO), |mut c| {
                 paint_icon_redo(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, redo_color)
             })
             let can_clear = app.doc.stroke_count() > 0u64
             let clear_color = if can_clear { hud_icon() } else { hud_icon_muted() }
-            hud_button(mut v, "act-clear", HUD_BTN_W, regular_style, .Clear, false, "Clear [C]", |mut c| {
+            hud_button(mut v, hud_slot_key(HUD_SLOT_CLEAR), HUD_BTN_W, regular_style, .Clear, false, hud_slot_label(HUD_SLOT_CLEAR), |mut c| {
                 paint_icon_clear(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, clear_color)
             })
 
             hud_separator(mut v, "div-actions", divider_style)
 
             // Leave drawing mode (back to pass-through); ink is kept.
-            hud_button(mut v, "act-pass", HUD_BTN_W, regular_style, .ToggleMode, false, "Pass-through [Alt+Z]", |mut c| {
+            hud_button(mut v, hud_slot_key(HUD_SLOT_PASS), HUD_BTN_W, regular_style, .ToggleMode, false, hud_slot_label(HUD_SLOT_PASS), |mut c| {
                 paint_icon_passthrough(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, hud_icon())
             })
         }
         // Swallow clicks and hover over the capsule (including gaps and padding) so they never
         // reach the full-screen ink `on_input` handler; buttons still handle their own clicks.
         v.on_input(|move _e| .Take)
+    })
+
+    // Hover shortcut hint: a pass-through tooltip chip just under the hovered HUD control, centered
+    // on it and clamped to the screen edges. `v.hovered()` marks the draw hover-dependent, so the
+    // chip appears/disappears as the pointer moves between controls without any extra state.
+    let hud_id = v.scope_id().child("hud-row").child("hud")
+    let hovered = v.hovered()
+    if !hovered.is_none() {
+        let slot = hud_slot_under(hovered, hud_id)
+        if slot < HUD_SLOT_COUNT {
+            let label = hud_slot_label(slot)
+            let font = ui.Font.sized(HUD_TIP_FONT_PT, ui.FACE_MEDIUM)
+            let text_w = v.measure_text(label, font)
+            let tip_w = text_w + HUD_TIP_PAD_X * 2.0
+            let tip_x = hud_tip_x(hud_slot_center_x(slot), tip_w)
+            show_hud_tip(mut v, tip_x, hud_tip_y(), label, font)
+        }
+    }
+}
+
+/// Draws the HUD hover shortcut tooltip chip at `(x, y)` as a non-blocking overlay layer so it
+/// paints above the capsule but never intercepts clicks, hover or pen forwarding.
+priv fn show_hud_tip(mut v: ui.View<Msg>, x: f32, y: f32, text: str, font: ui.Font) {
+    let layer_style = v.style(ui.Style {
+        overlay: true
+        blocks_input: false
+        pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 }
+    })
+    let tip_style = v.style(ui.Style {
+        overlay: true
+        blocks_input: false
+        bg: .Some(hud_tip_bg())
+        border_w: 1.0
+        border: .Some(hud_tip_border())
+        radius: HUD_TIP_RADIUS
+        pad: ui.Insets.xy(HUD_TIP_PAD_X, HUD_TIP_PAD_Y)
+        shadow_blur: 10.0
+        shadow_dy: 3.0
+        shadow_alpha: 0.28
+    })
+    v.col("hud-tip-layer", ui.Box {
+        w: .Fixed(SCREEN_W),
+        h: .Fixed(SCREEN_H),
+        align: .Start,
+        justify: .Start,
+        style: layer_style,
+    }, |mut v| {
+        v.row("hud-tip", ui.Box {
+            w: .Hug,
+            h: .Hug,
+            align: .Center,
+            style: tip_style,
+        }, |mut v| {
+            v.describe(0u8, text)
+            let label_style = v.style(ui.Style {
+                font,
+                color: .Some(hud_tip_text()),
+            })
+            v.text("label", text, label_style)
+            v.decorative()
+        })
     })
 }
 
@@ -278,29 +478,6 @@ priv fn hud_separator(mut v: ui.View<Msg>, key: str, style: ui.StyleId) {
         h: .Fixed(HUD_DIVIDER_H),
         style,
     })
-}
-
-/// Stable key for color swatch `i` (0..6).
-priv fn color_key(i: u64) -> str {
-    match i {
-        0u64 => "c-red"
-        1u64 => "c-yellow"
-        2u64 => "c-green"
-        3u64 => "c-cyan"
-        4u64 => "c-blue"
-        _ => "c-white"
-    }
-}
-
-priv fn color_label(i: u64) -> str {
-    match i {
-        0u64 => "Red [1]"
-        1u64 => "Yellow [2]"
-        2u64 => "Green [3]"
-        3u64 => "Cyan [4]"
-        4u64 => "Blue [5]"
-        _ => "White [6]"
-    }
 }
 
 // ---------------------------------------------------------------------------------------------

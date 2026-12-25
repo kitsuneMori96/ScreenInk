@@ -31,6 +31,8 @@
 - 新增压力曲线/平滑、静止加压宽度更新、临时橡皮、画布平移与世界坐标、`PageInk` pan、`App` 侧键橡皮/平移/切页记忆、`decode_pen_mods`、`hud_bounds` 布局契约单测（共 52 个纯逻辑单测）；合成注入验证压力坡度线变粗、正弦曲线无缺列、零压长按/快速拖动平移位移精确、零压短按与快速零压点按无副作用、正压快速点按可见、侧键临时橡皮擦除整笔、HUD 悬停/笔点按清空与选色、320 样本 burst 无缺列，`THIRDBUTTON` 平移走同一平移状态机
 - 系统托盘：新增 `tray.blood` + `win/tray_win.c`，用隐藏顶层窗口承载 `Shell_NotifyIconW` 图标（复用 exe 内嵌图标 ID 101）；启动弹出托盘气泡提示运行方式，托盘提示随书写/穿透模式更新，左键单击切换模式，右键菜单包含「书写模式 (Alt+Z)」与「退出 ScreenInk」，双击只切换一次，Explorer 重启（`TaskbarCreated`）自动重加图标；托盘命令经队列 + `ui_win_post_wake` 交回主循环，切换仍走 `App.handle(.ToggleMode)`，退出前显示「ScreenInk 已退出」气泡并停留约 1.8 秒再移除图标；`main.blood` 首轮挂接托盘、模式切换同步托盘状态、退出 defer 移除；`package.blood` 增加 `screenink_tray_*` 符号并链接 `shell32`；进程外探针验证 `Shell_NotifyIconGetRect` 命中通知区、左键/菜单切换样式、菜单退出码 0 且退出气泡成功发出
 - 托盘快捷键提示：托盘悬停提示改为多行（CRLF）直接列出当前模式下的完整快捷键（模式切换、橡皮、画笔/橡皮/清空、撤销/重做、笔宽、颜色、`Esc` 回穿透），不再要求右键查看；启动气泡补充书写模式常用快捷键（`B/E/C`、`Ctrl+Z/Y`、`[ ]`、`1-6`、`Esc`）；右键菜单新增「快捷键说明」子菜单，灰显只读行完整列出全局热键（含备用 `Ctrl+Alt+D` / `Ctrl+Alt+E`）与书写模式快捷键；探针通过 `MN_GETHMENU` 核对主菜单与 8 条快捷键子菜单文本，并验证左键/菜单切换与 Down ×3 + Enter 退出
+- HUD 悬停快捷键提示：`view.blood` 把胶囊 19 个子节点建模为槽位（宽度/key/文案），鼠标或笔悬停在按钮/色点上时在其下方弹出快捷键 tooltip（`Pen [B]`、`Eraser [E / Ctrl+Alt+E]`、`Red [1]`、`Undo [Ctrl+Z]`、`Pass-through [Alt+Z]` 等），水平居中于控件并夹在屏幕边缘内；tooltip 绘制在 `overlay: true, blocks_input: false` 叠层中，不拦截点击/笔转发，文案与无障碍 `describe` 共用 `hud_slot_label`，颜色与尺寸分别放 `palette.blood`（`hud_tip_bg/border/text`）与 `config.blood`（`HUD_TIP_*`）；像素差分与截图探针验证悬停出现/切换/移开消失且按钮点击、落墨、撤销仍正常
+- 热键掩码式注册与节流重试：`overlay.register_hotkeys(hwnd, registered)` 与 `shortcut.register_drawing_shortcuts(host, registered)` 只补缺失位并返回掩码，`unregister_hotkeys` / `clear_drawing_shortcuts` 负责释放；主循环按 `HOTKEY_RETRY_NS = 1s` 节流重试未注册的全局与书写快捷键，退出 defer 在 `detach_tray` 的退出气泡等待之前先释放全部热键；新增 HUD 槽位中心与 tooltip 夹紧几何单测（共 54 个纯逻辑单测）
 
 ### Changed
 
@@ -63,6 +65,7 @@
 - 修复零压力接触的短按误落墨/误平移：零压短按与快速零压拖动/点按不产生笔迹也不移动画布；平移仅在持续 80ms 且位移 ≥ 6 逻辑像素后生效
 - 修复 HUD 按钮悬停/按下无底色反馈、胶囊间隙点击落到画布的问题：按钮表面改由带样式外层 `col` 承载，胶囊 `row` 显式结束作用域后挂 `on_input(.Take)`；`hud_bounds` 下发给垫片使笔点按 HUD 正常、笔在 HUD 上悬停有反馈、胶囊间隙不落墨；`WM_POINTERUP` 只在擦除侧键曾按住时才补发清除用的无压移动，普通点按不再产生多余移动事件与重绘
 - 修复启动应用后无任何可见反馈、退出后用户无法知晓的问题：启动时托盘图标加启动气泡告知运行状态，托盘提示跟随模式，左键/菜单可切换并退出，退出前显示退出气泡再移除图标
+- 修复退出后（或同时存在两个实例时）按 `Alt+Z` 无响应的问题：根因是 `detach_tray` 展示退出气泡约 1.8 秒期间旧进程仍持有全局热键，立即重启的新实例 `RegisterHotKey` 失败后被静默忽略且永不重试；现在退出气泡前主动释放全局与书写热键，主循环每秒重试缺失组合（不打扰已成功组合），实测单实例 `Alt+Z`/`Esc` 往返、退出气泡期间重启与双实例接管均正常
 
 ## [0.1.0] - 2026-12-24
 

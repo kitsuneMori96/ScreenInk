@@ -10,31 +10,65 @@ extern service ShortcutWin {
     fn clear() = "screenink_shortcut_clear"
 }
 
-/// Registers (`enabled = true`, drawing mode) or clears (pass-through) every drawing shortcut.
-/// Failures are non-fatal and independent per combo: a combo owned by another app only disables
-/// that shortcut, the rest keep working and the HUD stays clickable.
-pub fn apply_drawing_shortcuts(host: u64, enabled: bool) needs { ShortcutWin } {
-    ShortcutWin.clear()
-    if !enabled {
-        return
+/// Bitmask of the drawing-mode shortcuts currently registered (one bit per `ShortcutWin.register`
+/// call below; keep in sync with `register_drawing_shortcuts` and `SHORTCUT_MASK_ALL`).
+pub const SHORTCUT_MASK_NONE: u32 = 0u32;
+pub const SHORTCUT_MASK_ALL: u32 = 0x3FFFu32;
+priv const SHORTCUT_BIT_PEN: u32 = 0x0001u32;
+priv const SHORTCUT_BIT_ERASER: u32 = 0x0002u32;
+priv const SHORTCUT_BIT_CLEAR: u32 = 0x0004u32;
+priv const SHORTCUT_BIT_UNDO: u32 = 0x0008u32;
+priv const SHORTCUT_BIT_REDO: u32 = 0x0010u32;
+priv const SHORTCUT_BIT_SIZE_SMALLER: u32 = 0x0020u32;
+priv const SHORTCUT_BIT_SIZE_LARGER: u32 = 0x0040u32;
+priv const SHORTCUT_BIT_RED: u32 = 0x0080u32;
+priv const SHORTCUT_BIT_YELLOW: u32 = 0x0100u32;
+priv const SHORTCUT_BIT_GREEN: u32 = 0x0200u32;
+priv const SHORTCUT_BIT_CYAN: u32 = 0x0400u32;
+priv const SHORTCUT_BIT_BLUE: u32 = 0x0800u32;
+priv const SHORTCUT_BIT_WHITE: u32 = 0x1000u32;
+priv const SHORTCUT_BIT_ESCAPE: u32 = 0x2000u32;
+
+priv fn register_missing(host: u64, registered: u32, bit: u32, id: u32, vk: u64, mods: u32) -> u32 needs { ShortcutWin } {
+    if (registered & bit) != 0u32 {
+        return registered
     }
+    // Returns 0 when another app (or an exiting ScreenInk instance) already owns the combo; leave
+    // the bit unset so the main loop retries just this shortcut without touching the others.
+    if ShortcutWin.register(host, id, vk.to_u32(), mods) != 0i32 {
+        return registered | bit
+    }
+    registered
+}
+
+/// Registers every drawing-mode shortcut not yet set in `registered` and returns the updated
+/// bitmask. Failures are non-fatal and independent per combo: a combo owned by another app only
+/// disables that shortcut, the rest keep working and the main loop can retry missing bits later.
+pub fn register_drawing_shortcuts(host: u64, registered: u32) -> u32 needs { ShortcutWin } {
     let none = ui.engine.mac_mod_bits(ui.Mods {})
     // Physical Ctrl is `Mods.cmd` and `mac_mod_bits` maps it to `UI_MOD_CMD`
     // (`MOD_CONTROL` in the shim).
     let ctrl = ui.engine.mac_mod_bits(ui.Mods { cmd: true })
-    // Returns 0 when another app already owns the combo; ignore, the others still register.
-    let _ = ShortcutWin.register(host, HOTKEY_KEY_PEN, VK_B.to_u32(), none)
-    let _ = ShortcutWin.register(host, HOTKEY_KEY_ERASER, VK_E.to_u32(), none)
-    let _ = ShortcutWin.register(host, HOTKEY_KEY_CLEAR, VK_C.to_u32(), none)
-    let _ = ShortcutWin.register(host, HOTKEY_KEY_UNDO, VK_Z.to_u32(), ctrl)
-    let _ = ShortcutWin.register(host, HOTKEY_KEY_REDO, VK_Y.to_u32(), ctrl)
-    let _ = ShortcutWin.register(host, HOTKEY_KEY_SIZE_SMALLER, VK_OEM_4.to_u32(), none)
-    let _ = ShortcutWin.register(host, HOTKEY_KEY_SIZE_LARGER, VK_OEM_6.to_u32(), none)
-    let _ = ShortcutWin.register(host, HOTKEY_KEY_RED, VK_1.to_u32(), none)
-    let _ = ShortcutWin.register(host, HOTKEY_KEY_YELLOW, VK_2.to_u32(), none)
-    let _ = ShortcutWin.register(host, HOTKEY_KEY_GREEN, VK_3.to_u32(), none)
-    let _ = ShortcutWin.register(host, HOTKEY_KEY_CYAN, VK_4.to_u32(), none)
-    let _ = ShortcutWin.register(host, HOTKEY_KEY_BLUE, VK_5.to_u32(), none)
-    let _ = ShortcutWin.register(host, HOTKEY_KEY_WHITE, VK_6.to_u32(), none)
-    let _ = ShortcutWin.register(host, HOTKEY_KEY_ESCAPE, VK_ESCAPE.to_u32(), none)
+    let mask = registered
+    mask = register_missing(host, mask, SHORTCUT_BIT_PEN, HOTKEY_KEY_PEN, VK_B, none)
+    mask = register_missing(host, mask, SHORTCUT_BIT_ERASER, HOTKEY_KEY_ERASER, VK_E, none)
+    mask = register_missing(host, mask, SHORTCUT_BIT_CLEAR, HOTKEY_KEY_CLEAR, VK_C, none)
+    mask = register_missing(host, mask, SHORTCUT_BIT_UNDO, HOTKEY_KEY_UNDO, VK_Z, ctrl)
+    mask = register_missing(host, mask, SHORTCUT_BIT_REDO, HOTKEY_KEY_REDO, VK_Y, ctrl)
+    mask = register_missing(host, mask, SHORTCUT_BIT_SIZE_SMALLER, HOTKEY_KEY_SIZE_SMALLER, VK_OEM_4, none)
+    mask = register_missing(host, mask, SHORTCUT_BIT_SIZE_LARGER, HOTKEY_KEY_SIZE_LARGER, VK_OEM_6, none)
+    mask = register_missing(host, mask, SHORTCUT_BIT_RED, HOTKEY_KEY_RED, VK_1, none)
+    mask = register_missing(host, mask, SHORTCUT_BIT_YELLOW, HOTKEY_KEY_YELLOW, VK_2, none)
+    mask = register_missing(host, mask, SHORTCUT_BIT_GREEN, HOTKEY_KEY_GREEN, VK_3, none)
+    mask = register_missing(host, mask, SHORTCUT_BIT_CYAN, HOTKEY_KEY_CYAN, VK_4, none)
+    mask = register_missing(host, mask, SHORTCUT_BIT_BLUE, HOTKEY_KEY_BLUE, VK_5, none)
+    mask = register_missing(host, mask, SHORTCUT_BIT_WHITE, HOTKEY_KEY_WHITE, VK_6, none)
+    mask = register_missing(host, mask, SHORTCUT_BIT_ESCAPE, HOTKEY_KEY_ESCAPE, VK_ESCAPE, none)
+    mask
+}
+
+/// Releases every drawing-mode shortcut; used when returning to pass-through or on exit before the
+/// tray exit balloon keeps the process alive.
+pub fn clear_drawing_shortcuts() needs { ShortcutWin } {
+    ShortcutWin.clear()
 }

@@ -7,7 +7,7 @@ namespace screenink
 // The Runner loop below follows the canonical multi-turn pattern from the `ui.app` package:
 // each turn declares the window, pumps draws/messages until the turn completes, and releases
 // the window host on exit. Window handles never escape this file except to the platform
-// adapters (`register_hotkeys`, `apply_drawing_shortcuts`, `apply_overlay_mode`, `attach_pen`,
+// adapters (`register_hotkeys`, `register_drawing_shortcuts`, `apply_overlay_mode`, `attach_pen`,
 // `attach_icon`, `attach_tray`, `current_page_id`).
 
 /// Publishes the HUD hit rectangle to the pen shim while drawing; disables toolbar forwarding in
@@ -32,7 +32,19 @@ pub fn main() -> u8 {
         let app = App.new()
         let opened = false
         let clean = true
+        let hot_mask: u32 = HOTKEY_MASK_NONE
+        let sc_mask: u32 = SHORTCUT_MASK_NONE
+        let last_hot_retry: u64 = 0u64
         defer { if !clean { r.abort_turn() } }
+        // Release global and drawing-mode hotkeys before `detach_tray` (which keeps the process
+        // alive ~1.8s to show the exit balloon) so an immediately relaunched instance can claim
+        // `Alt+Z` without waiting for this process to fully exit.
+        defer {
+            if app.hot_handle != 0u64 {
+                clear_drawing_shortcuts()
+                unregister_hotkeys(app.hot_handle)
+            }
+        }
 
         while !r.should_exit() {
             clean = false
@@ -65,8 +77,14 @@ pub fn main() -> u8 {
                 break
             }
             if h != 0u64 && h != app.hot_handle {
-                register_hotkeys(h)
-                apply_drawing_shortcuts(h, app.interactive)
+                hot_mask = register_hotkeys(h, HOTKEY_MASK_NONE)
+                if app.interactive {
+                    sc_mask = register_drawing_shortcuts(h, SHORTCUT_MASK_NONE)
+                } else {
+                    clear_drawing_shortcuts()
+                    sc_mask = SHORTCUT_MASK_NONE
+                }
+                last_hot_retry = r.now_ns()
                 apply_overlay_mode(h, app.interactive)
                 attach_pen(h)
                 sync_pen_hud_hit(app.interactive)
@@ -83,11 +101,37 @@ pub fn main() -> u8 {
                 // existing HWND and swap the drawing-only shortcut registrations. No window
                 // rebuild means the DComposition/D3D12 surface stays alive.
                 apply_overlay_mode(h, app.interactive)
-                apply_drawing_shortcuts(h, app.interactive)
+                if app.interactive {
+                    sc_mask = register_drawing_shortcuts(h, SHORTCUT_MASK_NONE)
+                } else {
+                    clear_drawing_shortcuts()
+                    sc_mask = SHORTCUT_MASK_NONE
+                }
+                last_hot_retry = r.now_ns()
                 sync_pen_hud_hit(app.interactive)
                 sync_tray_state(app.interactive)
                 app.applied = app.interactive
                 r.invalidate(Win {})
+            }
+            // Registration can fail transiently (for example a previous ScreenInk instance still
+            // sitting in its exit balloon or another app owning a combo). Retry only the missing
+            // bits about once a second so a later release is picked up without disturbing the
+            // combos that already work.
+            if h != 0u64 && h == app.hot_handle {
+                let hot_complete = hot_mask == HOTKEY_MASK_ALL
+                let sc_complete = !app.interactive || sc_mask == SHORTCUT_MASK_ALL
+                if !hot_complete || !sc_complete {
+                    let now = r.now_ns()
+                    let due = last_hot_retry == 0u64
+                        || (now >= last_hot_retry && now - last_hot_retry >= HOTKEY_RETRY_NS)
+                    if now != 0u64 && due {
+                        hot_mask = register_hotkeys(h, hot_mask)
+                        if app.interactive {
+                            sc_mask = register_drawing_shortcuts(h, sc_mask)
+                        }
+                        last_hot_retry = now
+                    }
+                }
             }
 
             // Drain every pen sample collected by the Win32 shim since the last frame into

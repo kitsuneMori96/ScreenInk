@@ -36,3 +36,51 @@ test "hud_bounds includes the capsule padding, 18 gaps and the hit margin" {
     assert x1 - x0 > y1 - y0
     assert x1 - x0 > children_w
 }
+
+test "hud_slot_center_x mirrors the capsule row layout" {
+    let children_w = HUD_BTN_W * 2.0
+        + HUD_DIVIDER_W
+        + HUD_SIZE_W * 3.0
+        + HUD_DIVIDER_W
+        + HUD_DOT_SIZE * 6.0
+        + HUD_DIVIDER_W
+        + HUD_BTN_W * 3.0
+        + HUD_DIVIDER_W
+        + HUD_BTN_W
+    let capsule_w = children_w + HUD_GAP * 18.0 + HUD_PAD_X * 2.0
+    let capsule_x0 = (SCREEN_W - capsule_w) * 0.5
+    let pen_center = hud_slot_center_x(0u64)
+    assert approx_view(pen_center, capsule_x0 + HUD_PAD_X + HUD_BTN_W * 0.5)
+    let pass_center = hud_slot_center_x(HUD_SLOT_COUNT - 1u64)
+    assert approx_view(pass_center, capsule_x0 + capsule_w - HUD_PAD_X - HUD_BTN_W * 0.5)
+    // Neighbouring slots are separated by half-widths + one gap and strictly increase.
+    let prev = pen_center
+    let i: u64 = 1u64
+    while i < HUD_SLOT_COUNT {
+        let c = hud_slot_center_x(i)
+        assert c > prev
+        prev = c
+        i += 1u64
+    }
+    // Out-of-range slots clamp to the last slot instead of drifting past the capsule.
+    assert approx_view(hud_slot_center_x(HUD_SLOT_COUNT + 5u64), pass_center)
+}
+
+test "hud_tip_x centers under the control and clamps to screen margins" {
+    let w: f32 = 120.0
+    let mid = SCREEN_W * 0.5
+    assert approx_view(hud_tip_x(mid, w), mid - w * 0.5)
+    // Near the left edge: clamped to the margin.
+    assert approx_view(hud_tip_x(20.0, w), HUD_TIP_MARGIN)
+    // Near the right edge: right edge stays one margin inside the screen.
+    let right = hud_tip_x(SCREEN_W - 20.0, w)
+    assert approx_view(right, SCREEN_W - HUD_TIP_MARGIN - w)
+    assert right + w <= SCREEN_W - HUD_TIP_MARGIN + 0.0001
+    // A tooltip wider than the available width still starts at the left margin.
+    let huge = SCREEN_W
+    assert approx_view(hud_tip_x(mid, huge), HUD_TIP_MARGIN)
+
+    let bottom = HUD_TOP + HUD_BTN_H + HUD_PAD_Y * 2.0
+    assert approx_view(hud_tip_y(), bottom + HUD_TIP_GAP)
+    assert hud_tip_y() > bottom
+}
