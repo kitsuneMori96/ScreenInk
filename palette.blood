@@ -26,3 +26,56 @@ pub fn ink_color(ink: u8) -> ui.Color {
         _ => ui.Color.srgb(255u8, 59u8, 48u8, 1.0)
     }
 }
+
+/// Dark halo painted underneath every stroke so thin ink stays readable on both white slides
+/// and dark video backgrounds.
+pub fn ink_outline_color() -> ui.Color {
+    ui.Color.srgb(16u8, 16u8, 22u8, 0.86)
+}
+
+/// HUD palette: graphite capsule with a coral accent (matches the application icon).
+pub fn hud_bg() -> ui.Color {
+    ui.Color.srgb(24u8, 24u8, 30u8, 0.95)
+}
+
+pub fn hud_border() -> ui.Color {
+    ui.Color.srgb(255u8, 255u8, 255u8, 0.10)
+}
+
+pub fn hud_hover() -> ui.Color {
+    ui.Color.srgb(255u8, 255u8, 255u8, 0.10)
+}
+
+pub fn hud_pressed() -> ui.Color {
+    ui.Color.srgb(255u8, 255u8, 255u8, 0.18)
+}
+
+pub fn hud_divider() -> ui.Color {
+    ui.Color.srgb(255u8, 255u8, 255u8, 0.12)
+}
+
+pub fn hud_icon() -> ui.Color {
+    ui.Color.srgb(232u8, 232u8, 238u8, 1.0)
+}
+
+/// Dimmed icon color for an action with nothing to undo/redo/clear.
+pub fn hud_icon_muted() -> ui.Color {
+    ui.Color.srgb(232u8, 232u8, 238u8, 0.28)
+}
+
+/// Coral accent for the selected tool and the selected-color ring.
+pub fn hud_accent() -> ui.Color {
+    ui.Color.srgb(255u8, 107u8, 94u8, 1.0)
+}
+
+pub fn hud_accent_tint() -> ui.Color {
+    ui.Color.srgb(255u8, 107u8, 94u8, 0.18)
+}
+
+pub fn hud_accent_tint_hover() -> ui.Color {
+    ui.Color.srgb(255u8, 107u8, 94u8, 0.28)
+}
+
+pub fn hud_accent_tint_pressed() -> ui.Color {
+    ui.Color.srgb(255u8, 107u8, 94u8, 0.36)
+}

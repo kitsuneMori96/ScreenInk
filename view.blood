@@ -3,7 +3,8 @@ namespace screenink
 // View layer: projection of `App` into the retained UI tree. No application state is mutated
 // here; input handlers only translate events into `Msg` (which may read pen pressure).
 
-/// Top-level view: full-screen ink canvas, in-window shortcuts, and the toolbar while drawing.
+/// Top-level view: full-screen ink canvas, in-window shortcuts, and the top-center HUD capsule
+/// while drawing.
 pub fn draw(app: App, mut v: ui.View<Msg>) needs { PenWin } {
     v.stack("root", ui.Box { w: .Fixed(SCREEN_W), h: .Fixed(SCREEN_H) }, |mut v| {
         // One stacked full-screen canvas per `InkPage`: a canvas holds at most 256 segments, so
@@ -23,49 +24,322 @@ pub fn draw(app: App, mut v: ui.View<Msg>) needs { PenWin } {
         v.on_input(|move e| canvas_reply(move e))
         bind_keys(mut v)
         if app.interactive {
-            toolbar(mut v)
+            hud(mut v, app)
         }
     })
 }
 
-/// Window-scoped shortcuts. Global hotkeys arrive as `KeyIn.Hotkey { id }` with the ids defined
-/// in `config.blood`; character keys use lowercase code points (Shift/Ctrl already applied by
-/// the host), which is why `Ctrl+Z` is `'z'` + `ctrl`.
+/// Shortcut dispatch. The overlay is a non-activating `OverlayHud` (`WS_EX_NOACTIVATE`), so it
+/// never receives keyboard focus: every shortcut (global combos and drawing-mode single keys)
+/// arrives as a `KeyIn.Hotkey { id }` from Win32 `WM_HOTKEY` (see `overlay.blood` for the global
+/// combos and `shortcut.blood` for the drawing-mode ones). Hotkey mods are matched as empty
+/// because `WM_HOTKEY` carries only the id.
 priv fn bind_keys(mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_TOGGLE }, ui.Mods {}, Msg.ToggleMode)
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_TOGGLE_ALT }, ui.Mods {}, Msg.ToggleMode)
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_ERASER }, ui.Mods {}, Msg.Eraser)
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_ERASER_ALT }, ui.Mods {}, Msg.Eraser)
-    v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.ToggleMode)
-    v.key(ui.KeyIn.Char { ch: 98u32 }, ui.Mods {}, Msg.Pen) // b
-    v.key(ui.KeyIn.Char { ch: 101u32 }, ui.Mods {}, Msg.Eraser) // e
-    v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods {}, Msg.Clear) // c
-    v.key(ui.KeyIn.Char { ch: 122u32 }, ui.Mods { ctrl: true }, Msg.Undo) // Ctrl+Z
-    v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods {}, Msg.Color { ink: INK_RED }) // 1
-    v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods {}, Msg.Color { ink: INK_YELLOW }) // 2
-    v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods {}, Msg.Color { ink: INK_GREEN }) // 3
-    v.key(ui.KeyIn.Char { ch: 52u32 }, ui.Mods {}, Msg.Color { ink: INK_CYAN }) // 4
-    v.key(ui.KeyIn.Char { ch: 53u32 }, ui.Mods {}, Msg.Color { ink: INK_BLUE }) // 5
-    v.key(ui.KeyIn.Char { ch: 54u32 }, ui.Mods {}, Msg.Color { ink: INK_WHITE }) // 6
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_ESCAPE }, ui.Mods {}, Msg.ToggleMode)
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_PEN }, ui.Mods {}, Msg.Pen) // B
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_ERASER }, ui.Mods {}, Msg.Eraser) // E
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_CLEAR }, ui.Mods {}, Msg.Clear) // C
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_UNDO }, ui.Mods {}, Msg.Undo) // Ctrl+Z
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_REDO }, ui.Mods {}, Msg.Redo) // Ctrl+Y
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_SIZE_SMALLER }, ui.Mods {}, Msg.SizeSmaller) // [
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_SIZE_LARGER }, ui.Mods {}, Msg.SizeLarger) // ]
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_RED }, ui.Mods {}, Msg.Color { ink: INK_RED }) // 1
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_YELLOW }, ui.Mods {}, Msg.Color { ink: INK_YELLOW }) // 2
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_GREEN }, ui.Mods {}, Msg.Color { ink: INK_GREEN }) // 3
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_CYAN }, ui.Mods {}, Msg.Color { ink: INK_CYAN }) // 4
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_BLUE }, ui.Mods {}, Msg.Color { ink: INK_BLUE }) // 5
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_WHITE }, ui.Mods {}, Msg.Color { ink: INK_WHITE }) // 6
 }
 
-/// Floating toolbar shown only while the overlay is interactive. Labels document their
-/// shortcuts so the buttons and `bind_keys` stay discoverable together.
-priv fn toolbar(mut v: ui.View<Msg>) {
-    let bar_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(24u8, 24u8, 30u8, 0.94)), radius: 10.0 })
-    v.col("hud", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.all(8.0), style: bar_style }, |mut v| {
-        v.row("tools", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
-            v.button("pen", "Pen [B]", Msg.Pen)
-            v.button("eraser", "Eraser [E / Ctrl+Alt+E]", Msg.Eraser)
-            v.button("undo", "Undo [Ctrl+Z]", Msg.Undo)
-            v.button("clear", "Clear [C]", Msg.Clear)
-            v.button("c-red", "Red [1]", Msg.Color { ink: INK_RED })
-            v.button("c-yellow", "Yellow [2]", Msg.Color { ink: INK_YELLOW })
-            v.button("c-green", "Green [3]", Msg.Color { ink: INK_GREEN })
-            v.button("c-cyan", "Cyan [4]", Msg.Color { ink: INK_CYAN })
-            v.button("c-blue", "Blue [5]", Msg.Color { ink: INK_BLUE })
-            v.button("c-white", "White [6]", Msg.Color { ink: INK_WHITE })
-            v.button("pass-through", "Pass-through [Alt+Z]", Msg.ToggleMode)
+/// One row of the HUD capsule: icon-first controls, selection shown with the coral accent.
+/// Kept in a single narrow capsule at the top center so it stays clear of subtitles and slide
+/// notes at the bottom of the screen.
+priv fn hud(mut v: ui.View<Msg>, app: App) {
+    let capsule_style = v.style(ui.Style {
+        bg: .Some(hud_bg()),
+        radius: HUD_RADIUS,
+        border_w: 1.0,
+        border: .Some(hud_border()),
+        shadow_blur: 16.0,
+        shadow_dy: 4.0,
+        shadow_alpha: 0.32,
+    })
+    let regular_style = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()),
+        hover_bg: .Some(hud_hover()),
+        pressed_bg: .Some(hud_pressed()),
+        radius: HUD_BTN_RADIUS,
+    })
+    let selected_style = v.style(ui.Style {
+        bg: .Some(hud_accent_tint()),
+        hover_bg: .Some(hud_accent_tint_hover()),
+        pressed_bg: .Some(hud_accent_tint_pressed()),
+        radius: HUD_BTN_RADIUS,
+    })
+    let divider_style = v.style(ui.Style {
+        bg: .Some(hud_divider()),
+        radius: HUD_DIVIDER_W * 0.5,
+    })
+    let row_box = ui.Box {
+        w: .Fixed(SCREEN_W),
+        h: .Hug,
+        pad: ui.Insets { left: 0.0, top: HUD_TOP, right: 0.0, bottom: 0.0 },
+        justify: .Center,
+        align: .Center,
+    }
+    v.row("hud-row", row_box, |mut v| {
+        let capsule_box = ui.Box {
+            w: .Hug,
+            h: .Hug,
+            gap: HUD_GAP,
+            pad: ui.Insets.xy(HUD_PAD_X, HUD_PAD_Y),
+            align: .Center,
+            style: capsule_style,
+        }
+        v.row("hud", capsule_box, |mut v| {
+            let tool = app.doc.tool()
+            let pen_on = tool is .Pen
+            let eraser_on = tool is .Eraser
+
+            // Tools: pen and eraser keep a selected state (OneNote-like "current pen").
+            let pen_color = if pen_on { hud_accent() } else { hud_icon() }
+            hud_button(mut v, "tool-pen", HUD_BTN_W, if pen_on { selected_style } else { regular_style }, .Pen, pen_on, "Pen [B]", |mut c| {
+                paint_icon_pen(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, pen_color)
+            })
+            let eraser_color = if eraser_on { hud_accent() } else { hud_icon() }
+            hud_button(mut v, "tool-eraser", HUD_BTN_W, if eraser_on { selected_style } else { regular_style }, .Eraser, eraser_on, "Eraser [E / Ctrl+Alt+E]", |mut c| {
+                paint_icon_eraser(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, eraser_color)
+            })
+
+            hud_separator(mut v, "div-tools", divider_style)
+
+            // Pen thickness presets: thin / medium / thick (choosing one selects the pen).
+            let size = app.doc.size()
+            let thin_on = size is .Thin
+            let thin_color = if thin_on { hud_accent() } else { hud_icon() }
+            hud_size_button(mut v, "size-thin", if thin_on { selected_style } else { regular_style }, .Thin, thin_on, "Thin pen ( [ )", HUD_SIZE_DOT_THIN, thin_color)
+            let medium_on = size is .Medium
+            let medium_color = if medium_on { hud_accent() } else { hud_icon() }
+            hud_size_button(mut v, "size-medium", if medium_on { selected_style } else { regular_style }, .Medium, medium_on, "Medium pen ( [ / ] )", HUD_SIZE_DOT_MEDIUM, medium_color)
+            let thick_on = size is .Thick
+            let thick_color = if thick_on { hud_accent() } else { hud_icon() }
+            hud_size_button(mut v, "size-thick", if thick_on { selected_style } else { regular_style }, .Thick, thick_on, "Thick pen ( ] )", HUD_SIZE_DOT_THICK, thick_color)
+
+            hud_separator(mut v, "div-size", divider_style)
+
+            // Six palette colors: choosing one also returns to the pen.
+            let ink = app.doc.ink()
+            let i: u64 = 0u64
+            while i < 6u64 {
+                let on = ink == i.to_u8()
+                let c = ink_color(i.to_u8())
+                hud_color_button(mut v, color_key(i), if on { selected_style } else { regular_style }, i.to_u8(), on, color_label(i), c)
+                i += 1u64
+            }
+
+            hud_separator(mut v, "div-color", divider_style)
+
+            // Undo / redo / clear: dimmed when there is nothing to act on.
+            let can_undo = app.doc.can_undo()
+            let undo_color = if can_undo { hud_icon() } else { hud_icon_muted() }
+            hud_button(mut v, "act-undo", HUD_BTN_W, regular_style, .Undo, false, "Undo [Ctrl+Z]", |mut c| {
+                paint_icon_undo(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, undo_color)
+            })
+            let can_redo = app.doc.can_redo()
+            let redo_color = if can_redo { hud_icon() } else { hud_icon_muted() }
+            hud_button(mut v, "act-redo", HUD_BTN_W, regular_style, .Redo, false, "Redo [Ctrl+Y]", |mut c| {
+                paint_icon_redo(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, redo_color)
+            })
+            let can_clear = app.doc.stroke_count() > 0u64
+            let clear_color = if can_clear { hud_icon() } else { hud_icon_muted() }
+            hud_button(mut v, "act-clear", HUD_BTN_W, regular_style, .Clear, false, "Clear [C]", |mut c| {
+                paint_icon_clear(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, clear_color)
+            })
+
+            hud_separator(mut v, "div-actions", divider_style)
+
+            // Leave drawing mode (back to pass-through); ink is kept.
+            hud_button(mut v, "act-pass", HUD_BTN_W, regular_style, .ToggleMode, false, "Pass-through [Alt+Z]", |mut c| {
+                paint_icon_passthrough(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, hud_icon())
+            })
         })
     })
+}
+
+/// Shared HUD button: a fixed-size canvas with hover/pressed style, click route and a11y
+/// description (the icon is the visible label; screen readers and probes get the name + shortcut).
+priv fn hud_button(
+    mut v: ui.View<Msg>,
+    key: str,
+    w: f32,
+    style: ui.StyleId,
+    move msg: Msg,
+    selected: bool,
+    label: str,
+    paint: |mut ui.canvas.Ctx| -> (),
+) {
+    v.canvas_static_styled(key, ui.Size { w, h: HUD_BTN_H }, style, paint)
+    v.on_click(move msg)
+    let flags = if selected { ui.SELECTED } else { 0u8 }
+    v.describe(flags, label)
+}
+
+/// A pen-thickness button: one centered disc sized after the preset.
+priv fn hud_size_button(
+    mut v: ui.View<Msg>,
+    key: str,
+    style: ui.StyleId,
+    size: PenSize,
+    selected: bool,
+    label: str,
+    dot_r: f32,
+    ink: ui.Color,
+) {
+    hud_button(mut v, key, HUD_SIZE_W, style, .Size { size }, selected, label, |mut c| {
+        let cx = HUD_SIZE_W * 0.5
+        let cy = HUD_BTN_H * 0.5
+        hud_dot(mut c, cx, cy, dot_r, ink)
+        if selected {
+            hud_ring(mut c, cx, cy, HUD_SIZE_RING_R, hud_accent(), HUD_STROKE_WIDTH)
+        }
+    })
+}
+
+/// A palette swatch button: the dot in its ink color, with a coral ring when selected.
+priv fn hud_color_button(
+    mut v: ui.View<Msg>,
+    key: str,
+    style: ui.StyleId,
+    ink: u8,
+    selected: bool,
+    label: str,
+    col: ui.Color,
+) {
+    hud_button(mut v, key, HUD_DOT_SIZE, style, .Color { ink }, selected, label, |mut c| {
+        let cx = HUD_DOT_SIZE * 0.5
+        let cy = HUD_BTN_H * 0.5
+        hud_dot(mut c, cx, cy, HUD_COLOR_DOT_R, col)
+        // A faint rim keeps the white swatch visible against the graphite capsule.
+        if ink == INK_WHITE {
+            hud_ring(mut c, cx, cy, HUD_COLOR_DOT_R, ui.Color.srgb(255u8, 255u8, 255u8, 0.35), 1.2)
+        }
+        if selected {
+            hud_ring(mut c, cx, cy, HUD_COLOR_RING_R, hud_accent(), HUD_STROKE_WIDTH)
+        }
+    })
+}
+
+priv fn hud_separator(mut v: ui.View<Msg>, key: str, style: ui.StyleId) {
+    v.rect(key, ui.Box {
+        w: .Fixed(HUD_DIVIDER_W),
+        h: .Fixed(HUD_DIVIDER_H),
+        style,
+    })
+}
+
+/// Stable key for color swatch `i` (0..6).
+priv fn color_key(i: u64) -> str {
+    match i {
+        0u64 => "c-red"
+        1u64 => "c-yellow"
+        2u64 => "c-green"
+        3u64 => "c-cyan"
+        4u64 => "c-blue"
+        _ => "c-white"
+    }
+}
+
+priv fn color_label(i: u64) -> str {
+    match i {
+        0u64 => "Red [1]"
+        1u64 => "Yellow [2]"
+        2u64 => "Green [3]"
+        3u64 => "Cyan [4]"
+        4u64 => "Blue [5]"
+        _ => "White [6]"
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// HUD icon painters: each draws inside a `HUD_BTN_W x HUD_BTN_H` (or size) canvas.
+// ---------------------------------------------------------------------------------------------
+
+priv fn hud_pt(x: f32, y: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(x, y)
+}
+
+priv fn hud_line(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, w: f32, ink: ui.Color) {
+    c.line(hud_pt(x0, y0), hud_pt(x1, y1), ui.canvas.StrokeStyle { width: w, ink, caps: ui.CAP_ROUND })
+}
+
+/// Filled disc: a near-zero horizontal segment with round caps.
+priv fn hud_dot(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, ink: ui.Color) {
+    c.line(hud_pt(cx - 0.02, cy), hud_pt(cx + 0.02, cy), ui.canvas.StrokeStyle { width: r * 2.0, ink, caps: ui.CAP_ROUND })
+}
+
+priv fn hud_ring(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, ink: ui.Color, w: f32) {
+    c.arc(hud_pt(cx, cy), r, 0.0, std.f32.PI * 2.0, ui.canvas.StrokeStyle { width: w, ink, caps: ui.CAP_ROUND })
+}
+
+priv fn paint_icon_pen(mut c: ui.canvas.Ctx, cx: f32, cy: f32, ink: ui.Color) {
+    hud_line(mut c, cx + 5.2, cy - 5.2, cx - 2.0, cy + 2.0, 2.5, ink)
+    hud_line(mut c, cx - 2.0, cy + 2.0, cx - 5.2, cy + 5.2, 1.5, ink)
+}
+
+priv fn paint_icon_eraser(mut c: ui.canvas.Ctx, cx: f32, cy: f32, ink: ui.Color) {
+    // Tilted eraser block with a divider across its long axis.
+    hud_line(mut c, cx - 5.0, cy + 0.4, cx - 0.6, cy - 4.0, 1.8, ink)
+    hud_line(mut c, cx - 0.6, cy - 4.0, cx + 5.2, cy + 0.2, 1.8, ink)
+    hud_line(mut c, cx + 5.2, cy + 0.2, cx + 0.8, cy + 4.6, 1.8, ink)
+    hud_line(mut c, cx + 0.8, cy + 4.6, cx - 5.0, cy + 0.4, 1.8, ink)
+    hud_line(mut c, cx - 2.8, cy - 1.8, cx + 3.0, cy + 2.4, 1.6, ink)
+}
+
+priv fn paint_icon_undo(mut c: ui.canvas.Ctx, cx: f32, cy: f32, ink: ui.Color) {
+    let ccx = cx
+    let ccy = cy + 0.9
+    let r = 5.2
+    let a0 = -0.45 * std.f32.PI
+    let a1 = 1.25 * std.f32.PI
+    c.arc(hud_pt(ccx, ccy), r, a0, a1, ui.canvas.StrokeStyle { width: 1.8, ink, caps: ui.CAP_ROUND })
+    let ex = ccx + r * std.f32.cos(a1)
+    let ey = ccy + r * std.f32.sin(a1)
+    hud_line(mut c, ex, ey, ex + 4.0, ey - 1.6, 1.8, ink)
+    hud_line(mut c, ex, ey, ex + 3.2, ey + 2.6, 1.8, ink)
+}
+
+priv fn paint_icon_redo(mut c: ui.canvas.Ctx, cx: f32, cy: f32, ink: ui.Color) {
+    let ccx = cx
+    let ccy = cy + 0.9
+    let r = 5.2
+    let a0 = 1.45 * std.f32.PI
+    let a1 = -0.25 * std.f32.PI
+    c.arc(hud_pt(ccx, ccy), r, a0, a1, ui.canvas.StrokeStyle { width: 1.8, ink, caps: ui.CAP_ROUND })
+    let ex = ccx + r * std.f32.cos(a1)
+    let ey = ccy + r * std.f32.sin(a1)
+    hud_line(mut c, ex, ey, ex - 4.0, ey - 1.6, 1.8, ink)
+    hud_line(mut c, ex, ey, ex - 3.2, ey + 2.6, 1.8, ink)
+}
+
+priv fn paint_icon_clear(mut c: ui.canvas.Ctx, cx: f32, cy: f32, ink: ui.Color) {
+    // Trash can: lid + handle + tapered body.
+    hud_line(mut c, cx - 5.4, cy - 4.8, cx + 5.4, cy - 4.8, 1.8, ink)
+    hud_line(mut c, cx - 2.0, cy - 4.8, cx - 2.0, cy - 6.5, 1.7, ink)
+    hud_line(mut c, cx - 2.0, cy - 6.5, cx + 2.0, cy - 6.5, 1.7, ink)
+    hud_line(mut c, cx + 2.0, cy - 6.5, cx + 2.0, cy - 4.8, 1.7, ink)
+    hud_line(mut c, cx - 3.7, cy - 3.3, cx - 3.0, cy + 5.4, 1.8, ink)
+    hud_line(mut c, cx + 3.7, cy - 3.3, cx + 3.0, cy + 5.4, 1.8, ink)
+    hud_line(mut c, cx - 3.0, cy + 5.4, cx + 3.0, cy + 5.4, 1.8, ink)
+}
+
+priv fn paint_icon_passthrough(mut c: ui.canvas.Ctx, cx: f32, cy: f32, ink: ui.Color) {
+    // Arrow leaving through a door (back to pass-through).
+    hud_line(mut c, cx - 6.0, cy, cx + 3.4, cy, 1.8, ink)
+    hud_line(mut c, cx - 0.2, cy - 3.3, cx + 3.4, cy, 1.8, ink)
+    hud_line(mut c, cx - 0.2, cy + 3.3, cx + 3.4, cy, 1.8, ink)
+    hud_line(mut c, cx + 6.0, cy - 5.0, cx + 6.0, cy + 5.0, 1.8, ink)
 }

@@ -10,6 +10,15 @@ pub enum Tool {
     Eraser
 }
 
+/// Pen thickness preset. A global brush choice: selecting one also returns to the pen, and the
+/// choice survives page switches (like the palette color).
+@derive(Copy, Eq, Show)
+pub enum PenSize {
+    Thin
+    Medium
+    Thick
+}
+
 /// One sampled pointer position and the pen width (logical px) at that point.
 @derive(Copy)
 pub struct Ink {
@@ -24,12 +33,56 @@ pub struct Stroke {
     pub pts: Vec<Ink>
 }
 
+/// A stroke removed by the eraser, remembered at its original index so undo can put it back.
+pub struct RemovedStroke {
+    pub at: u64
+    pub stroke: Stroke
+}
+
+/// One step on a page's undo/redo stack. Entries own the strokes they displace, so undo/redo
+/// moves strokes between the document and the stacks without copying point samples.
+pub enum History {
+    /// Undo: remove the last stroke (and move it into a `.StrokeBack` redo entry).
+    Stroke
+    /// Redo: append the stroke that `.Stroke` removed.
+    StrokeBack { stroke: Stroke }
+    /// Undo: reinsert erased strokes at their original indices (indices are descending).
+    Erase { removed: Vec<RemovedStroke> }
+    /// Redo: remove strokes at these descending indices (and rebuild a `.Erase` entry).
+    EraseBack { at: Vec<u64> }
+    /// Undo: restore every stroke that Clear removed.
+    Clear { strokes: Vec<Stroke> }
+    /// Redo: remove every stroke again (and rebuild a `.Clear` entry).
+    ClearBack
+}
+
+/// A page's full ink state: what stays on the page and what undo/redo can still reach. The
+/// active brush (tool, color, pen size) is global and deliberately not part of this snapshot.
+pub struct PageInk {
+    pub strokes: Vec<Stroke>
+    pub undo: Vec<History>
+    pub redo: Vec<History>
+}
+
+/// An empty page snapshot.
+pub fn PageInk.empty() -> PageInk {
+    PageInk { strokes: [], undo: [], redo: [] }
+}
+
+/// Whether this snapshot holds anything worth remembering (ink or undo/redo history).
+pub fn PageInk.has_content(p: PageInk) -> bool {
+    p.strokes.len() > 0u64 || p.undo.len() > 0u64 || p.redo.len() > 0u64
+}
+
 /// The ink document plus the in-progress pointer gesture. Erasing removes whole strokes that
 /// come within `ERASER_RADIUS` of the pointer; strokes are never split.
 pub struct InkDoc {
     pub strokes: Vec<Stroke> = []
     priv tool: Tool = .Pen
     priv ink: u8 = INK_RED
+    priv size: PenSize = .Thin
+    priv undo: Vec<History> = []
+    priv redo: Vec<History> = []
     priv drawing: bool = false
     priv last_x: f32 = 0.0
     priv last_y: f32 = 0.0
@@ -51,6 +104,11 @@ pub fn InkDoc.ink(d: InkDoc) -> u8 {
     d.ink
 }
 
+/// Current pen thickness preset.
+pub fn InkDoc.size(d: InkDoc) -> PenSize {
+    d.size
+}
+
 /// Whether a pointer gesture is in progress.
 pub fn InkDoc.is_drawing(d: InkDoc) -> bool {
     d.drawing
@@ -61,22 +119,74 @@ pub fn InkDoc.stroke_count(d: InkDoc) -> u64 {
     d.strokes.len()
 }
 
+/// Whether undo has a step to replay.
+pub fn InkDoc.can_undo(d: InkDoc) -> bool {
+    d.undo.len() > 0u64
+}
+
+/// Whether redo has a step to replay.
+pub fn InkDoc.can_redo(d: InkDoc) -> bool {
+    d.redo.len() > 0u64
+}
+
+/// Width range `(min, max)` for a pen size preset: pressure maps linearly across it, and the
+/// mouse speed curve clamps to it.
+pub fn pen_width_bounds(size: PenSize) -> (f32, f32) {
+    match size {
+        .Thin => (PEN_WIDTH_THIN_MIN, PEN_WIDTH_THIN_MAX)
+        .Medium => (PEN_WIDTH_MEDIUM_MIN, PEN_WIDTH_MEDIUM_MAX)
+        .Thick => (PEN_WIDTH_THICK_MIN, PEN_WIDTH_THICK_MAX)
+    }
+}
+
+/// Slow-stroke (or mouse starting) width for a pen size preset.
+pub fn pen_width_base(size: PenSize) -> f32 {
+    match size {
+        .Thin => PEN_WIDTH_THIN_BASE
+        .Medium => PEN_WIDTH_MEDIUM_BASE
+        .Thick => PEN_WIDTH_THICK_BASE
+    }
+}
+
+/// Switches to the next thinner preset (clamped at `Thin`).
+pub fn pen_size_smaller(size: PenSize) -> PenSize {
+    match size {
+        .Thick => .Medium
+        .Medium => .Thin
+        .Thin => .Thin
+    }
+}
+
+/// Switches to the next thicker preset (clamped at `Thick`).
+pub fn pen_size_larger(size: PenSize) -> PenSize {
+    match size {
+        .Thin => .Medium
+        .Medium => .Thick
+        .Thick => .Thick
+    }
+}
+
 /// Maps pointer speed (logical px per ms) to pen width: slow strokes are thick, fast strokes
-/// are thin, clamped to `PEN_WIDTH_MIN..=PEN_WIDTH_MAX`.
-pub fn width_for_speed(speed_px_per_ms: f32) -> f32 {
-    let target = PEN_WIDTH_BASE - speed_px_per_ms * PEN_SPEED_FALLOFF
-    if target < PEN_WIDTH_MIN {
-        PEN_WIDTH_MIN
-    } else if target > PEN_WIDTH_MAX {
-        PEN_WIDTH_MAX
+/// are thin, clamped to the current preset's bounds. `PEN_SPEED_FALLOFF` is expressed at the
+/// medium preset width and scaled proportionally for thin/thick pens.
+pub fn width_for_speed(size: PenSize, speed_px_per_ms: f32) -> f32 {
+    let base = pen_width_base(size)
+    let (lo, hi) = pen_width_bounds(size)
+    let falloff = PEN_SPEED_FALLOFF * (base / PEN_WIDTH_MEDIUM_BASE)
+    let target = base - speed_px_per_ms * falloff
+    if target < lo {
+        lo
+    } else if target > hi {
+        hi
     } else {
         target
     }
 }
 
-/// Maps normalized stylus pressure (`0.0..=1.0`, clamped) linearly to pen width
-/// `PEN_WIDTH_MIN..=PEN_WIDTH_MAX`: light touches are thin, full pressure is thick.
-pub fn width_for_pressure(pressure: f32) -> f32 {
+/// Maps normalized stylus pressure (`0.0..=1.0`, clamped) linearly to the current preset's
+/// width range: light touches are thin, full pressure is thick.
+pub fn width_for_pressure(size: PenSize, pressure: f32) -> f32 {
+    let (lo, hi) = pen_width_bounds(size)
     let p = if pressure < 0.0 {
         0.0
     } else if pressure > 1.0 {
@@ -84,7 +194,7 @@ pub fn width_for_pressure(pressure: f32) -> f32 {
     } else {
         pressure
     }
-    PEN_WIDTH_MIN + (PEN_WIDTH_MAX - PEN_WIDTH_MIN) * p
+    lo + (hi - lo) * p
 }
 
 /// Segments a stroke of `point_count` points produces when sampled every `stride` points:
@@ -98,7 +208,9 @@ pub fn sampled_segment_count(point_count: u64, stride: u64) -> u64 {
 }
 
 /// One canvas page of a frame: strokes in `start..end` drawn at `stride`. A page never emits
-/// more than `PAGE_SEGMENT_BUDGET` segments, so it fits a single `ui.canvas` (hard limit 256).
+/// more than `PAGE_SEGMENT_BUDGET` ink segments, and the renderer draws an outline plus the ink
+/// for each segment (two canvas strokes), so `2 * PAGE_SEGMENT_BUDGET` fits one `ui.canvas`
+/// (hard limit 256). A single-point stroke (a tap dot) counts as one segment.
 /// `ui.canvas` only holds 256 segments per canvas, so the painter stacks one canvas per page
 /// instead of decimating the whole document to fit one canvas.
 @derive(Copy, Eq, Show)
@@ -117,6 +229,15 @@ priv fn stride_for_page(point_count: u64) -> u64 {
     stride
 }
 
+/// Canvas segments a stroke costs on a page: sampled segments for polylines, one for a dot.
+priv fn stroke_page_segments(point_count: u64, stride: u64) -> u64 {
+    if point_count == 1u64 {
+        1u64
+    } else {
+        sampled_segment_count(point_count, stride)
+    }
+}
+
 /// Splits the document into canvas pages in stroke order. Each page is a contiguous run of
 /// strokes drawn at one stride, and a stroke is never split across pages. New strokes spill
 /// into a new page instead of making every earlier page coarser, so existing handwriting keeps
@@ -130,7 +251,7 @@ pub fn InkDoc.plan_pages(d: InkDoc) -> Vec<InkPage> {
     let ix: u64 = 0u64
     while ix < total {
         let n = d.strokes[ix].pts.len()
-        let segs = if n >= 2u64 { n - 1u64 } else { 0u64 }
+        let segs = stroke_page_segments(n, 1u64)
         if segs > PAGE_SEGMENT_BUDGET {
             if ix > start {
                 pages.push(InkPage { start, end: ix, stride: 1u64 })
@@ -155,7 +276,7 @@ pub fn InkDoc.plan_pages(d: InkDoc) -> Vec<InkPage> {
     pages
 }
 
-/// Selects the pen with palette id `ink`.
+/// Selects the active drawing tool.
 pub fn InkDoc.set_tool(mut d: InkDoc, tool: Tool) {
     d.tool = tool
 }
@@ -166,24 +287,115 @@ pub fn InkDoc.select_color(mut d: InkDoc, ink: u8) {
     d.tool = .Pen
 }
 
-/// Removes every stroke and stops the current gesture.
-pub fn InkDoc.clear(mut d: InkDoc) {
-    d.strokes.clear()
+/// Selects a pen thickness preset and switches back to the pen (OneNote-like: choosing a pen
+/// option selects that pen).
+pub fn InkDoc.set_size(mut d: InkDoc, size: PenSize) {
+    d.size = size
+    d.tool = .Pen
+}
+
+/// Moves the page's strokes and history out into a `PageInk` snapshot, leaving the document
+/// empty; the global brush (tool, color, size) stays on the document.
+pub fn InkDoc.take_page(mut d: InkDoc) -> PageInk {
+    d.drawing = false
+    PageInk {
+        strokes: std.mem.take(mut d.strokes)
+        undo: std.mem.take(mut d.undo)
+        redo: std.mem.take(mut d.redo)
+    }
+}
+
+/// Replaces the page's strokes and history with `page`; the global brush is untouched.
+pub fn InkDoc.put_page(mut d: InkDoc, move page: PageInk) {
+    d.strokes = page.strokes
+    d.undo = page.undo
+    d.redo = page.redo
     d.drawing = false
 }
 
-/// Removes the most recent stroke (if any) and stops the current gesture.
-pub fn InkDoc.undo(mut d: InkDoc) {
-    let n = d.stroke_count()
-    if n > 0u64 {
-        d.strokes = d.strokes.slice(0u64, n - 1u64)
-    }
+/// Removes every stroke as one undoable step and stops the current gesture. Clearing an empty
+/// page is a no-op and keeps existing history.
+pub fn InkDoc.clear(mut d: InkDoc) {
     d.drawing = false
+    if d.strokes.len() > 0u64 {
+        let strokes = std.mem.take(mut d.strokes)
+        d.push_undo(.Clear { strokes })
+    }
+}
+
+/// Reverts the most recent step (pen stroke, eraser pass or clear) and stops the gesture.
+pub fn InkDoc.undo(mut d: InkDoc) {
+    d.drawing = false
+    let entry = pop_history(mut d.undo)
+    if move entry is .Some(e) {
+        match move e {
+            .Stroke => {
+                let popped = pop_last_stroke(mut d.strokes)
+                if move popped is .Some(st) {
+                    d.redo.push(.StrokeBack { stroke: st })
+                }
+            }
+            .Erase { removed } => {
+                // Indices are descending; inserting at the original index restores the order.
+                let at: Vec<u64> = []
+                let ok = for r in move removed {
+                    let idx = r.at
+                    let stroke = r.stroke
+                    at.push(idx)
+                    let inserted = try { d.strokes.insert(idx, move stroke)?; true } catch { std.NotFound {} => false }
+                    if !inserted { break false }
+                } else {
+                    true
+                }
+                if ok {
+                    d.redo.push(.EraseBack { at })
+                }
+            }
+            .Clear { strokes } => {
+                d.strokes = strokes
+                d.redo.push(.ClearBack)
+            }
+            // Redo-only entries are never pushed onto the undo stack; ignore defensively.
+            .StrokeBack { .. } | .EraseBack { .. } | .ClearBack => {}
+        }
+    }
+}
+
+/// Replays the most recently undone step and stops the gesture.
+pub fn InkDoc.redo(mut d: InkDoc) {
+    d.drawing = false
+    let entry = pop_history(mut d.redo)
+    if move entry is .Some(e) {
+        match move e {
+            .StrokeBack { stroke } => {
+                d.strokes.push(stroke)
+                d.undo.push(.Stroke)
+            }
+            .EraseBack { at } => {
+                // Indices are descending, so removing in order never shifts a later index.
+                let removed: Vec<RemovedStroke> = []
+                for idx in move at {
+                    let got = try { Option<Stroke>.Some(d.strokes.remove(idx)?) } catch { std.NotFound {} => .None }
+                    if move got is .Some(st) {
+                        removed.push(RemovedStroke { at: idx, stroke: st })
+                    }
+                }
+                d.undo.push(.Erase { removed })
+            }
+            .ClearBack => {
+                let strokes = std.mem.take(mut d.strokes)
+                d.undo.push(.Clear { strokes })
+            }
+            // Undo-only entries never sit on the redo stack; ignore defensively.
+            .Stroke | .Erase { .. } | .Clear { .. } => {}
+        }
+    }
 }
 
 /// Left button pressed / pointer touched at `(x, y)` at timestamp `t` (nanoseconds).
 /// `pressure` is normalized stylus pressure (`Some(0.0..=1.0)`) or `None` for mouse input.
-/// Pen: starts a new stroke with one point. Eraser: removes strokes under the pointer.
+/// Pen: starts a new stroke with one point (and remembers an undo step). Eraser: removes
+/// strokes under the pointer.
 pub fn InkDoc.pointer_down(mut d: InkDoc, x: f32, y: f32, t: u64, pressure: Option<f32>) {
     d.drawing = true
     d.last_x = x
@@ -192,8 +404,10 @@ pub fn InkDoc.pointer_down(mut d: InkDoc, x: f32, y: f32, t: u64, pressure: Opti
     if d.tool() is .Eraser {
         d.erase_at(x, y)
     } else {
-        // Mouse presses keep the established starting width; a pen starts from its pressure.
-        let w = if pressure is .Some(p) { width_for_pressure(p) } else { PEN_WIDTH_START }
+        d.push_undo(.Stroke)
+        let size = d.size()
+        // Mouse presses keep the preset's slow-stroke width; a pen starts from its pressure.
+        let w = if pressure is .Some(p) { width_for_pressure(size, p) } else { pen_width_base(size) }
         let pts: Vec<Ink> = []
         pts.push(Ink { x, y, w })
         d.strokes.push(Stroke { ink: d.ink(), pts })
@@ -232,7 +446,8 @@ fn InkDoc.extend_pen(mut d: InkDoc, x: f32, y: f32, t: u64, pressure: Option<f32
     let dt_ns = if t > d.last_t { t - d.last_t } else { 0u64 }
     let dt_ms = dt_ns.to_f32() / 1000000.0
     let speed: f32 = if dt_ms > 0.0 { dist / dt_ms } else { 0.0 }
-    let w = if pressure is .Some(p) { width_for_pressure(p) } else { width_for_speed(speed) }
+    let size = d.size()
+    let w = if pressure is .Some(p) { width_for_pressure(size, p) } else { width_for_speed(size, speed) }
     let n = d.strokes.len()
     if n > 0u64 {
         d.strokes[n - 1u64].pts.push(Ink { x, y, w })
@@ -242,15 +457,70 @@ fn InkDoc.extend_pen(mut d: InkDoc, x: f32, y: f32, t: u64, pressure: Option<f32
     d.last_t = t
 }
 
-/// Drops every stroke with a recorded point within `ERASER_RADIUS` of `(x, y)`.
+/// Drops every stroke with a recorded point within `ERASER_RADIUS` of `(x, y)` as one undo
+/// step. Removed entries are stored with descending original indices.
 fn InkDoc.erase_at(mut d: InkDoc, x: f32, y: f32) {
     let kept: Vec<Stroke> = []
+    let removed: Vec<RemovedStroke> = []
+    let i: u64 = 0u64
     for st in move std.mem.take(mut d.strokes) {
-        if !stroke_near(st, x, y, ERASER_RADIUS) {
+        if stroke_near(st, x, y, ERASER_RADIUS) {
+            removed.push(RemovedStroke { at: i, stroke: st })
+        } else {
             kept.push(st)
         }
+        i += 1u64
     }
     d.strokes = kept
+    if removed.len() > 0u64 {
+        removed.reverse()
+        d.push_undo(.Erase { removed })
+    }
+}
+
+/// Records `entry` as the newest undo step, trims the stack to `UNDO_LIMIT` (dropping the
+/// oldest steps) and invalidates the redo stack.
+priv fn InkDoc.push_undo(mut d: InkDoc, move entry: History) {
+    d.undo.push(move entry)
+    let extra = if d.undo.len() > UNDO_LIMIT { d.undo.len() - UNDO_LIMIT } else { 0u64 }
+    if extra > 0u64 {
+        let kept: Vec<History> = []
+        let i: u64 = 0u64
+        for e in move std.mem.take(mut d.undo) {
+            if i >= extra {
+                kept.push(e)
+            }
+            i += 1u64
+        }
+        d.undo = kept
+    }
+    d.redo.clear()
+}
+
+/// Pops the newest history entry, or `None` when the stack is empty.
+priv fn pop_history(mut stack: Vec<History>) -> Option<History> {
+    try { Option<History>.Some(stack.pop()?) } catch { std.NotFound {} => .None }
+}
+
+/// Removes and returns the last stroke, or `None` when the document is empty.
+priv fn pop_last_stroke(mut strokes: Vec<Stroke>) -> Option<Stroke> {
+    let n = strokes.len()
+    if n == 0u64 {
+        return .None
+    }
+    let kept: Vec<Stroke> = []
+    let taken: Option<Stroke> = .None
+    let i: u64 = 0u64
+    for st in move std.mem.take(mut strokes) {
+        if i + 1u64 == n {
+            taken = .Some(st)
+        } else {
+            kept.push(st)
+        }
+        i += 1u64
+    }
+    strokes = kept
+    taken
 }
 
 /// True when any recorded point of `st` lies within `r` of `(x, y)`.

@@ -12,9 +12,14 @@ pub enum Msg {
     ToggleMode
     Clear
     Undo
+    Redo
     Pen
     Eraser
     Color { ink: u8 }
+    Size { size: PenSize }
+    /// Step the pen thickness preset one notch thinner / thicker (clamped at the ends).
+    SizeSmaller
+    SizeLarger
     Down { x: f32, y: f32, t: u64, pressure: Option<f32> }
     Move { x: f32, y: f32, t: u64, pressure: Option<f32> }
     Up
@@ -24,11 +29,12 @@ pub enum Msg {
     PageTick
 }
 
-/// One inactive page: ink is bound to the foreground window/page it was drawn on, so leaving a
-/// page saves its strokes here and returning restores them. The active page lives in `App.doc`.
+/// One inactive page: ink (and its undo/redo history) is bound to the foreground window/page it
+/// was drawn on, so leaving a page saves its state here and returning restores it. The active
+/// page lives in `App.doc`.
 priv struct SavedPage {
     key: u64
-    strokes: Vec<Stroke>
+    page: PageInk
 }
 
 /// Application state: the active page's ink document, remembered inactive pages, and overlay
@@ -64,9 +70,19 @@ pub fn App.handle(mut a: App, move msg: Msg) {
         }
         .Clear => a.doc.clear(),
         .Undo => a.doc.undo(),
+        .Redo => a.doc.redo(),
         .Pen => a.doc.set_tool(.Pen),
         .Eraser => a.doc.set_tool(.Eraser),
         .Color { ink } => a.doc.select_color(ink),
+        .Size { size } => a.doc.set_size(size),
+        .SizeSmaller => {
+            let next = pen_size_smaller(a.doc.size())
+            a.doc.set_size(next)
+        }
+        .SizeLarger => {
+            let next = pen_size_larger(a.doc.size())
+            a.doc.set_size(next)
+        }
         .Down { x, y, t, pressure } => a.doc.pointer_down(x, y, t, pressure),
         .Move { x, y, t, pressure } => a.doc.pointer_move(x, y, t, pressure),
         .Up => a.doc.pointer_up(),
@@ -75,10 +91,11 @@ pub fn App.handle(mut a: App, move msg: Msg) {
     }
 }
 
-/// Switches ink to page `id` (OneNote-style page binding): the current page's strokes are saved
-/// and the target page's strokes are loaded (none for a page never drawn on). The current tool
-/// and color are global preferences and survive the switch for every page. `0` means unknown and
-/// keeps the current page; the very first known context claims any pre-context ink.
+/// Switches ink to page `id` (OneNote-style page binding): the current page's ink and history
+/// are saved and the target page's state is loaded (empty for a page never drawn on). The tool,
+/// color and pen size are global preferences and stay on `doc`, so they survive every switch.
+/// `0` means unknown and keeps the current page; the very first known context claims any
+/// pre-context ink without moving it into the page store.
 fn App.switch_page(mut a: App, id: u64) {
     if id == 0u64 || id == a.page {
         return
@@ -87,37 +104,31 @@ fn App.switch_page(mut a: App, id: u64) {
         a.page = id
         return
     }
-    let tool = a.doc.tool()
-    let ink = a.doc.ink()
     a.doc.pointer_up()
-    let leaving = std.mem.take(mut a.doc.strokes)
-    if leaving.len() > 0u64 {
+    let leaving = a.doc.take_page()
+    if leaving.has_content() {
         // Active pages are not in the store, but drop a stale entry for the same key defensively.
         let ignored = take_saved(mut a.pages, a.page)
         a.pages = ignored.1
-        a.pages.push(SavedPage { key: a.page, strokes: leaving })
+        a.pages.push(SavedPage { key: a.page, page: leaving })
         trim_saved(mut a.pages)
     }
     let loaded = take_saved(mut a.pages, id)
     let target = loaded.0
     a.pages = loaded.1
     a.page = id
-    a.doc.strokes = target
-    a.doc.pointer_up()
-    // Restore the global brush after loading the page's strokes.
-    a.doc.select_color(ink)
-    a.doc.set_tool(tool)
+    a.doc.put_page(move target)
 }
 
-/// Removes the stored page for `key`, returning `(strokes, remaining_pages)`. The strokes are
-/// empty when the key was not stored (a fresh page).
-priv fn take_saved(mut pages: Vec<SavedPage>, key: u64) -> (Vec<Stroke>, Vec<SavedPage>) {
-    let target: Vec<Stroke> = []
+/// Removes the stored page for `key`, returning `(page, remaining_pages)`. The page is empty
+/// when the key was not stored (a fresh page).
+priv fn take_saved(mut pages: Vec<SavedPage>, key: u64) -> (PageInk, Vec<SavedPage>) {
+    let target = PageInk.empty()
     let kept: Vec<SavedPage> = []
     let found = false
     for p in move std.mem.take(mut pages) {
         if p.key == key && !found {
-            target = p.strokes
+            target = p.page
             found = true
         } else {
             kept.push(p)

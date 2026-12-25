@@ -1,7 +1,8 @@
 namespace screenink
 
-// Pure ink-domain tests: pen dynamics, stroke lifecycle, eraser, undo/clear and the frame
-// segment budget. These need no window host and run in `blood test` in milliseconds.
+// Pure ink-domain tests: pen dynamics, stroke lifecycle, eraser, undo/redo/clear, pen size
+// presets, page snapshots and the frame segment budget. These need no window host and run in
+// `blood test` in milliseconds.
 
 priv fn approx(got: f32, want: f32) -> bool {
     let d = got - want
@@ -20,36 +21,51 @@ priv fn add_polyline(mut d: InkDoc, x: f32, y: f32, n: u64) {
     d.pointer_up()
 }
 
-test "width follows speed and clamps to bounds" {
-    assert approx(width_for_speed(0.0), PEN_WIDTH_BASE)
-    assert approx(width_for_speed(1.0), PEN_WIDTH_BASE - PEN_SPEED_FALLOFF)
-    assert width_for_speed(0.5) < width_for_speed(0.1)
-    assert width_for_speed(1000.0) == PEN_WIDTH_MIN
-    assert width_for_speed(-1000.0) == PEN_WIDTH_MAX
+test "width follows speed and clamps to preset bounds" {
+    let base = pen_width_base(.Medium)
+    let falloff = PEN_SPEED_FALLOFF
+    assert approx(width_for_speed(.Medium, 0.0), base)
+    assert approx(width_for_speed(.Medium, 1.0), base - falloff)
+    assert width_for_speed(.Medium, 0.5) < width_for_speed(.Medium, 0.1)
+    assert width_for_speed(.Medium, 1000.0) == PEN_WIDTH_MEDIUM_MIN
+    assert width_for_speed(.Medium, -1000.0) == PEN_WIDTH_MEDIUM_MAX
+    // Each preset keeps its own band, so thick never collapses to thin.
+    assert width_for_speed(.Thin, 1000.0) == PEN_WIDTH_THIN_MIN
+    assert width_for_speed(.Thick, 1000.0) == PEN_WIDTH_THICK_MIN
+    assert pen_width_base(.Thin) < pen_width_base(.Medium)
+    assert pen_width_base(.Medium) < pen_width_base(.Thick)
 }
 
 test "width follows normalized pressure and clamps to bounds" {
-    assert approx(width_for_pressure(0.0), PEN_WIDTH_MIN)
-    assert approx(width_for_pressure(1.0), PEN_WIDTH_MAX)
-    assert approx(width_for_pressure(0.5), (PEN_WIDTH_MIN + PEN_WIDTH_MAX) * 0.5)
+    let (lo, hi) = pen_width_bounds(.Thin)
+    assert approx(width_for_pressure(.Thin, 0.0), lo)
+    assert approx(width_for_pressure(.Thin, 1.0), hi)
+    assert approx(width_for_pressure(.Thin, 0.5), (lo + hi) * 0.5)
     // Out-of-range pressure is clamped instead of producing an extreme width.
-    assert approx(width_for_pressure(-0.5), PEN_WIDTH_MIN)
-    assert approx(width_for_pressure(2.0), PEN_WIDTH_MAX)
+    assert approx(width_for_pressure(.Thin, -0.5), lo)
+    assert approx(width_for_pressure(.Thin, 2.0), hi)
     // Monotonic: more pressure never makes the stroke thinner.
-    assert width_for_pressure(0.2) < width_for_pressure(0.6)
-    assert width_for_pressure(0.6) < width_for_pressure(0.9)
+    assert width_for_pressure(.Thin, 0.2) < width_for_pressure(.Thin, 0.6)
+    assert width_for_pressure(.Thin, 0.6) < width_for_pressure(.Thin, 0.9)
+    // Same pressure on a thicker preset is always wider.
+    assert width_for_pressure(.Thin, 0.7) < width_for_pressure(.Medium, 0.7)
+    assert width_for_pressure(.Medium, 0.7) < width_for_pressure(.Thick, 0.7)
 }
 
-test "new document starts empty with the pen and red selected" {
+test "new document starts empty with the pen, thin size and red selected" {
     let d = InkDoc.new()
     assert d.stroke_count() == 0u64
     let tool = d.tool()
     assert tool is .Pen
+    let size = d.size()
+    assert size is .Thin
     assert d.ink() == INK_RED
     assert !d.is_drawing()
+    assert !d.can_undo()
+    assert !d.can_redo()
 }
 
-test "pointer down starts a pen stroke with the selected ink" {
+test "pointer down starts a pen stroke with the selected ink and size" {
     let d = InkDoc.new()
     d.select_color(INK_CYAN)
     assert d.ink() == INK_CYAN
@@ -61,46 +77,67 @@ test "pointer down starts a pen stroke with the selected ink" {
     assert st.pts.len() == 1u64
     assert st.pts[0].x == 10.0
     assert st.pts[0].y == 20.0
-    assert st.pts[0].w == PEN_WIDTH_START
+    assert st.pts[0].w == pen_width_base(.Thin)
     d.pointer_up()
     assert !d.is_drawing()
+}
+
+test "selecting a pen size switches back to the pen and applies to new strokes" {
+    let d = InkDoc.new()
+    d.set_tool(.Eraser)
+    d.set_size(.Thick)
+    let tool = d.tool()
+    assert tool is .Pen
+    let size = d.size()
+    assert size is .Thick
+    d.pointer_down(0.0, 0.0, 0u64, .None)
+    assert d.strokes[0].pts[0].w == PEN_WIDTH_THICK_BASE
+    d.pointer_up()
+    // Step helpers clamp at the ends of the preset ladder.
+    assert pen_size_smaller(.Thin) is .Thin
+    assert pen_size_smaller(.Medium) is .Thin
+    assert pen_size_smaller(.Thick) is .Medium
+    assert pen_size_larger(.Thick) is .Thick
+    assert pen_size_larger(.Thin) is .Medium
+    assert pen_size_larger(.Medium) is .Thick
 }
 
 test "pressure pen drives width from contact and ignores pointer speed" {
     let d = InkDoc.new()
     d.pointer_down(0.0, 0.0, 0u64, .Some(0.25))
     assert d.strokes[0].pts.len() == 1u64
-    assert approx(d.strokes[0].pts[0].w, width_for_pressure(0.25))
+    assert approx(d.strokes[0].pts[0].w, width_for_pressure(.Thin, 0.25))
 
     // 10 px in 1 ms would hit the minimum width for a mouse, but pen pressure wins.
     d.pointer_move(10.0, 0.0, 1000000u64, .Some(0.75))
     assert d.strokes[0].pts.len() == 2u64
-    assert approx(d.strokes[0].pts[1].w, width_for_pressure(0.75))
+    assert approx(d.strokes[0].pts[1].w, width_for_pressure(.Thin, 0.75))
 
     // Zero pressure is valid and yields the thinnest stroke.
     d.pointer_move(12.0, 0.0, 2000000u64, .Some(0.0))
     assert d.strokes[0].pts.len() == 3u64
-    assert approx(d.strokes[0].pts[2].w, PEN_WIDTH_MIN)
+    assert approx(d.strokes[0].pts[2].w, PEN_WIDTH_THIN_MIN)
 
     // A sample without pressure (mouse, or a digitizer without pressure support) falls back to
-    // speed: 2 px in 1 ms -> base - 2 * falloff.
+    // speed: 2 px in 1 ms -> base - 2 * falloff scaled to the thin preset.
     d.pointer_move(14.0, 0.0, 3000000u64, .None)
     assert d.strokes[0].pts.len() == 4u64
-    assert approx(d.strokes[0].pts[3].w, width_for_speed(2.0))
+    assert approx(d.strokes[0].pts[3].w, width_for_speed(.Thin, 2.0))
     d.pointer_up()
 }
 
 test "fast pointer moves produce a thinner stroke than slow ones" {
     let d = InkDoc.new()
     d.pointer_down(0.0, 0.0, 0u64, .None)
-    // 10 px in 1 ms: clamped to the minimum width.
+    // 10 px in 1 ms: clamped to the preset's minimum width.
     d.pointer_move(10.0, 0.0, 1000000u64, .None)
     assert d.strokes[0].pts.len() == 2u64
-    assert d.strokes[0].pts[1].w == PEN_WIDTH_MIN
+    assert d.strokes[0].pts[1].w == PEN_WIDTH_THIN_MIN
     // 2 px in 100 ms (0.02 px/ms): still wide, reduced by the falloff constant.
     d.pointer_move(12.0, 0.0, 101000000u64, .None)
     assert d.strokes[0].pts.len() == 3u64
-    assert approx(d.strokes[0].pts[2].w, PEN_WIDTH_BASE - 0.02 * PEN_SPEED_FALLOFF)
+    let falloff = PEN_SPEED_FALLOFF * (pen_width_base(.Thin) / PEN_WIDTH_MEDIUM_BASE)
+    assert approx(d.strokes[0].pts[2].w, pen_width_base(.Thin) - 0.02 * falloff)
     assert d.strokes[0].pts[2].x == 12.0
     assert d.strokes[0].pts[2].y == 0.0
 }
@@ -119,7 +156,7 @@ test "moves without a press, tiny moves and backward timestamps are handled safe
     // Timestamp earlier than the press: treated as zero elapsed time, so speed 0 -> base width.
     d.pointer_move(5.0, 0.0, 500u64, .None)
     assert d.strokes[0].pts.len() == 2u64
-    assert approx(d.strokes[0].pts[1].w, PEN_WIDTH_BASE)
+    assert approx(d.strokes[0].pts[1].w, pen_width_base(.Thin))
     d.pointer_move(10.0, 0.0, 1500u64, .None)
     assert d.strokes[0].pts.len() == 3u64
 }
@@ -175,6 +212,39 @@ test "undo removes one stroke at a time and ends the gesture" {
     assert d.stroke_count() == 0u64
 }
 
+test "redo replays undone strokes in order and new ink clears redo" {
+    let d = InkDoc.new()
+    add_polyline(mut d, 0.0, 0.0, 2u64)
+    add_polyline(mut d, 20.0, 0.0, 2u64)
+    add_polyline(mut d, 40.0, 0.0, 2u64)
+    assert !d.can_redo()
+
+    d.undo()
+    d.undo()
+    assert d.stroke_count() == 1u64
+    assert d.can_redo()
+
+    d.redo()
+    assert d.stroke_count() == 2u64
+    assert d.strokes[1].pts[0].x == 20.0
+    d.redo()
+    assert d.stroke_count() == 3u64
+    assert d.strokes[2].pts[0].x == 40.0
+    assert !d.can_redo()
+    // Redo with nothing to replay is a no-op.
+    d.redo()
+    assert d.stroke_count() == 3u64
+
+    // Undo then draw: the redo branch is discarded.
+    d.undo()
+    assert d.can_redo()
+    add_polyline(mut d, 60.0, 0.0, 2u64)
+    assert !d.can_redo()
+    d.redo()
+    assert d.stroke_count() == 3u64
+    assert d.strokes[2].pts[0].x == 60.0
+}
+
 test "clear removes every stroke and ends the gesture" {
     let d = InkDoc.new()
     add_polyline(mut d, 0.0, 0.0, 2u64)
@@ -184,6 +254,130 @@ test "clear removes every stroke and ends the gesture" {
     d.clear()
     assert d.stroke_count() == 0u64
     assert !d.is_drawing()
+}
+
+test "clear is undoable as one step and redoable" {
+    let d = InkDoc.new()
+    add_polyline(mut d, 0.0, 0.0, 2u64)
+    add_polyline(mut d, 20.0, 0.0, 2u64)
+    d.clear()
+    assert d.stroke_count() == 0u64
+    assert d.can_undo()
+    assert !d.can_redo()
+
+    // Clearing an empty page does not add another history step.
+    d.clear()
+    d.undo()
+    assert d.stroke_count() == 2u64
+    assert d.strokes[0].pts[0].x == 0.0
+    assert d.strokes[1].pts[0].x == 20.0
+    assert d.can_redo()
+
+    d.redo()
+    assert d.stroke_count() == 0u64
+    assert d.can_undo()
+    // Undo stack is [stroke A, stroke B, clear]: three undos empty the page and the history.
+    d.undo()
+    assert d.stroke_count() == 2u64
+    d.undo()
+    assert d.stroke_count() == 1u64
+    d.undo()
+    assert !d.can_undo()
+    assert d.stroke_count() == 0u64
+}
+
+test "eraser removals are undoable and redoable at their original positions" {
+    let d = InkDoc.new()
+    add_polyline(mut d, 0.0, 0.0, 3u64) // A
+    add_polyline(mut d, 50.0, 0.0, 3u64) // B
+    add_polyline(mut d, 100.0, 0.0, 3u64) // C
+    d.set_tool(.Eraser)
+    // Each removal sample is its own undo step: press removes A, moving to C removes C.
+    d.pointer_down(0.0, 0.0, 0u64, .None)
+    d.pointer_move(100.0, 0.0, 1000000u64, .None)
+    d.pointer_up()
+    assert d.stroke_count() == 1u64
+    assert d.strokes[0].pts[0].x == 50.0
+
+    d.undo()
+    assert d.stroke_count() == 2u64
+    assert d.strokes[0].pts[0].x == 50.0
+    assert d.strokes[1].pts[0].x == 100.0
+    d.undo()
+    assert d.stroke_count() == 3u64
+    assert d.strokes[0].pts[0].x == 0.0
+    assert d.strokes[1].pts[0].x == 50.0
+    assert d.strokes[2].pts[0].x == 100.0
+
+    d.redo()
+    assert d.stroke_count() == 2u64
+    d.redo()
+    assert d.stroke_count() == 1u64
+    assert d.strokes[0].pts[0].x == 50.0
+
+    // Erasing nothing records no history step.
+    d.undo()
+    d.undo()
+    d.pointer_down(999.0, 999.0, 0u64, .None)
+    d.pointer_up()
+    assert d.stroke_count() == 3u64
+    d.undo()
+    // The only remaining step is the last stroke's creation.
+    assert d.stroke_count() == 2u64
+}
+
+test "undo history is capped at UNDO_LIMIT" {
+    let d = InkDoc.new()
+    let k: u64 = 0u64
+    while k < UNDO_LIMIT + 5u64 {
+        add_polyline(mut d, k.to_f32() * 10.0, 0.0, 2u64)
+        k += 1u64
+    }
+    let steps: u64 = 0u64
+    while d.can_undo() {
+        d.undo()
+        steps += 1u64
+    }
+    assert steps == UNDO_LIMIT
+    assert d.stroke_count() == 5u64
+}
+
+test "page snapshots carry ink and history while keeping the global brush" {
+    let d = InkDoc.new()
+    d.set_size(.Thick)
+    d.select_color(INK_BLUE)
+    add_polyline(mut d, 0.0, 0.0, 2u64)
+    d.undo()
+    add_polyline(mut d, 10.0, 0.0, 2u64)
+    assert d.stroke_count() == 1u64
+
+    let saved = d.take_page()
+    assert saved.has_content()
+    assert d.stroke_count() == 0u64
+    assert !d.can_undo()
+    assert !d.can_redo()
+    // Brush selection survives the snapshot; history does not belong to the new page.
+    let size = d.size()
+    assert size is .Thick
+    assert d.ink() == INK_BLUE
+    d.set_tool(.Eraser)
+    let eraser = d.tool()
+    assert eraser is .Eraser
+    d.set_tool(.Pen)
+
+    d.put_page(move saved)
+    assert d.stroke_count() == 1u64
+    // The saved page still has its older undo step (the pre-undo stroke): undo brings it back.
+    d.undo()
+    assert d.stroke_count() == 0u64
+    d.redo()
+    assert d.stroke_count() == 1u64
+    d.undo()
+    assert d.stroke_count() == 0u64
+    assert d.can_redo()
+
+    let empty = PageInk.empty()
+    assert !empty.has_content()
 }
 
 test "selecting a color switches back to the pen and applies to new strokes" {
@@ -230,29 +424,35 @@ test "extra strokes spill into additional pages instead of decimating earlier on
         add_polyline(mut d, 0.0, k.to_f32() * 20.0, 11u64)
         k += 1u64
     }
-    // 30 strokes x 10 segments = 300: the first 25 strokes (250 segments) fill page 0, the
-    // remaining 5 strokes (50 segments) go to page 1; both pages keep stride 1.
+    // 30 strokes x 10 segments = 300: at 120 segments per page, 12 strokes fill a page so
+    // strokes split 12 / 12 / 6; every page keeps stride 1 (no decimation).
     let pages = d.plan_pages()
-    assert pages.len() == 2u64
+    assert pages.len() == 3u64
+    let per_page = PAGE_SEGMENT_BUDGET / 10u64
     assert pages[0].start == 0u64
-    assert pages[0].end == 25u64
+    assert pages[0].end == per_page
     assert pages[0].stride == 1u64
-    assert pages[1].start == 25u64
-    assert pages[1].end == 30u64
+    assert pages[1].start == per_page
+    assert pages[1].end == per_page * 2u64
     assert pages[1].stride == 1u64
+    assert pages[2].start == per_page * 2u64
+    assert pages[2].end == 30u64
+    assert pages[2].stride == 1u64
     let first = pages[0]
-    assert sampled_segment_count(d.strokes[0].pts.len(), first.stride) * 25u64 == PAGE_SEGMENT_BUDGET
+    assert sampled_segment_count(d.strokes[0].pts.len(), first.stride) * per_page == PAGE_SEGMENT_BUDGET
+    // Two strokes per segment keep the whole page within the canvas stroke limit (256).
+    assert PAGE_SEGMENT_BUDGET * 2u64 <= 256u64
 }
 
 test "a single stroke longer than a page is sampled to fit its own page" {
     let d = InkDoc.new()
     add_polyline(mut d, 0.0, 0.0, 1001u64)
-    // 1000 segments at stride 1; stride 4 yields floor(999/4)+1 = 250, stride 3 yields 334.
+    // 1000 segments at stride 1; the planner picks the smallest stride that fits one page.
     let pages = d.plan_pages()
     assert pages.len() == 1u64
     assert pages[0].start == 0u64
     assert pages[0].end == 1u64
-    assert pages[0].stride == 4u64
+    assert pages[0].stride > 1u64
     assert sampled_segment_count(1001u64, pages[0].stride) <= PAGE_SEGMENT_BUDGET
     assert sampled_segment_count(1001u64, pages[0].stride - 1u64) > PAGE_SEGMENT_BUDGET
 }
@@ -269,7 +469,8 @@ test "strokes around an oversized stroke keep full detail on their own pages" {
     assert pages[0].stride == 1u64
     assert pages[1].start == 1u64
     assert pages[1].end == 2u64
-    assert pages[1].stride == 4u64
+    assert pages[1].stride > 1u64
+    assert sampled_segment_count(1001u64, pages[1].stride) <= PAGE_SEGMENT_BUDGET
     assert pages[2].start == 2u64
     assert pages[2].end == 3u64
     assert pages[2].stride == 1u64
@@ -283,7 +484,8 @@ test "many short strokes never push any page past the segment budget" {
         k += 1u64
     }
     let pages = d.plan_pages()
-    assert pages.len() == 3u64
+    let per_page = PAGE_SEGMENT_BUDGET / 5u64
+    assert pages.len() == 120u64 / per_page
     let covered: u64 = 0u64
     for page in pages {
         assert page.stride == 1u64

@@ -64,8 +64,8 @@ test "pressure carried by pointer messages reaches the stroke widths" {
     a.handle(.Up)
     assert a.doc.stroke_count() == 1u64
     assert a.doc.strokes[0].pts.len() == 2u64
-    assert approx_app(a.doc.strokes[0].pts[0].w, width_for_pressure(0.25))
-    assert approx_app(a.doc.strokes[0].pts[1].w, width_for_pressure(0.75))
+    assert approx_app(a.doc.strokes[0].pts[0].w, width_for_pressure(.Thin, 0.25))
+    assert approx_app(a.doc.strokes[0].pts[1].w, width_for_pressure(.Thin, 0.75))
 }
 
 test "Pen, Eraser, Clear and Color messages update the right state" {
@@ -183,6 +183,75 @@ test "undo and clear only affect the active page" {
     assert a.doc.stroke_count() == 0u64
     a.handle(.Context { id: 11u64 })
     assert a.doc.stroke_count() == 0u64
+}
+
+test "Redo and pen size messages update the document and size survives page switches" {
+    let a = App.new()
+    a.handle(.Context { id: 5u64 })
+    add_dot(mut a, 0.0, 0.0)
+    add_dot(mut a, 10.0, 0.0)
+    a.handle(.Undo)
+    assert a.doc.stroke_count() == 1u64
+    a.handle(.Redo)
+    assert a.doc.stroke_count() == 2u64
+
+    a.handle(.Size { size: .Thick })
+    let size = a.doc.size()
+    assert size is .Thick
+    let pen = a.doc.tool()
+    assert pen is .Pen
+    a.handle(.SizeSmaller)
+    let medium = a.doc.size()
+    assert medium is .Medium
+    a.handle(.SizeLarger)
+    a.handle(.SizeLarger)
+    let thick = a.doc.size()
+    assert thick is .Thick
+
+    // Eraser then choosing a thickness returns to the pen (OneNote-like).
+    a.handle(.Eraser)
+    a.handle(.Size { size: .Thin })
+    let back = a.doc.tool()
+    assert back is .Pen
+
+    // The chosen pen size is global, like the color and tool.
+    a.handle(.Context { id: 6u64 })
+    let size6 = a.doc.size()
+    assert size6 is .Thin
+    a.handle(.Size { size: .Medium })
+    a.handle(.Context { id: 5u64 })
+    let size5 = a.doc.size()
+    assert size5 is .Medium
+}
+
+test "undo/redo history travels with its page" {
+    let a = App.new()
+    a.handle(.Context { id: 1u64 })
+    add_dot(mut a, 0.0, 0.0)
+    add_dot(mut a, 10.0, 0.0)
+    a.handle(.Undo)
+    assert a.doc.stroke_count() == 1u64
+    assert a.doc.can_redo()
+
+    a.handle(.Context { id: 2u64 })
+    assert a.doc.stroke_count() == 0u64
+    assert !a.doc.can_redo()
+    add_dot(mut a, 20.0, 0.0)
+
+    a.handle(.Context { id: 1u64 })
+    assert a.doc.stroke_count() == 1u64
+    assert a.doc.can_redo()
+    a.handle(.Redo)
+    assert a.doc.stroke_count() == 2u64
+    // Clear is undoable per page.
+    a.handle(.Clear)
+    assert a.doc.stroke_count() == 0u64
+    a.handle(.Context { id: 2u64 })
+    assert a.doc.stroke_count() == 1u64
+    a.handle(.Context { id: 1u64 })
+    assert a.doc.stroke_count() == 0u64
+    a.handle(.Undo)
+    assert a.doc.stroke_count() == 2u64
 }
 
 test "saved pages are capped and the oldest page is evicted" {

@@ -4,8 +4,8 @@ namespace screenink
 // page packing policy (budget, stride) lives in `ink.blood`; this file only walks the points.
 
 /// Paints the strokes of `page` into a single canvas context. `plan_pages` guarantees the page
-/// fits `PAGE_SEGMENT_BUDGET` segments (below the canvas hard limit of 256), so nothing is
-/// dropped by the canvas.
+/// fits `PAGE_SEGMENT_BUDGET` ink segments; each segment is drawn twice (outline + ink), so the
+/// canvas receives at most `2 * PAGE_SEGMENT_BUDGET` strokes (below the hard limit of 256).
 pub fn paint_page(d: InkDoc, page: InkPage, mut c: ui.canvas.Ctx) {
     let i = page.start
     while i < page.end {
@@ -15,26 +15,51 @@ pub fn paint_page(d: InkDoc, page: InkPage, mut c: ui.canvas.Ctx) {
 }
 
 /// Draws the sample points at indices 0, stride, 2*stride, ... and always closes on the last
-/// recorded point. Segment width is the mean width of its two endpoints.
+/// recorded point. Each stroke is painted in two passes (all outlines of the stroke, then all
+/// colored segments) so the dark halo sits under the whole stroke without outline caps blobbing
+/// over the previous segment's ink. A single-point stroke is a tap dot.
 priv fn paint_stroke(st: Stroke, stride: u64, mut c: ui.canvas.Ctx) {
     let n = st.pts.len()
-    if n < 2u64 {
+    if n == 0u64 {
         return
     }
     let col = ink_color(st.ink)
+    let outline = ink_outline_color()
+    if n == 1u64 {
+        let p = st.pts[0]
+        // A near-zero segment with round caps renders as a filled dot.
+        let q = Ink { x: p.x + 0.02, y: p.y, w: p.w }
+        paint_segment(mut c, p, q, col, outline, false)
+        paint_segment(mut c, p, q, col, outline, true)
+        return
+    }
     let last_i = n - 1u64
-    let i: u64 = 0u64
-    let prev = st.pts[0]
-    while i < last_i {
-        let next_i = i + stride
-        let cur_i = if next_i < last_i { next_i } else { last_i }
-        let cur = st.pts[cur_i]
-        c.line(
-            ui.canvas.Pt.new(prev.x, prev.y),
-            ui.canvas.Pt.new(cur.x, cur.y),
-            ui.canvas.StrokeStyle { width: (prev.w + cur.w) * 0.5, ink: col, caps: ui.CAP_ROUND },
-        )
-        prev = cur
-        i = cur_i
+    let pass: u64 = 0u64
+    while pass < 2u64 {
+        let color_pass = pass == 1u64
+        let i: u64 = 0u64
+        let prev = st.pts[0]
+        while i < last_i {
+            let next_i = i + stride
+            let cur_i = if next_i < last_i { next_i } else { last_i }
+            let cur = st.pts[cur_i]
+            paint_segment(mut c, prev, cur, col, outline, color_pass)
+            prev = cur
+            i = cur_i
+        }
+        pass += 1u64
+    }
+}
+
+/// Draws one segment: the dark outline when `color_pass` is false, the colored ink when true.
+/// Width is the mean of the two endpoints; both layers use round caps/joins.
+priv fn paint_segment(mut c: ui.canvas.Ctx, a: Ink, b: Ink, col: ui.Color, outline: ui.Color, color_pass: bool) {
+    let w = (a.w + b.w) * 0.5
+    let p0 = ui.canvas.Pt.new(a.x, a.y)
+    let p1 = ui.canvas.Pt.new(b.x, b.y)
+    if color_pass {
+        c.line(p0, p1, ui.canvas.StrokeStyle { width: w, ink: col, caps: ui.CAP_ROUND })
+    } else {
+        c.line(p0, p1, ui.canvas.StrokeStyle { width: w + STROKE_OUTLINE_PAD * 2.0, ink: outline, caps: ui.CAP_ROUND })
     }
 }
