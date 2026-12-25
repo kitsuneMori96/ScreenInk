@@ -10,6 +10,7 @@
 
 - 全屏透明置顶覆盖层（`OverlayHud`），启动即穿透，不挡底层窗口
 - 全局热键 `Alt+Z` 在「书写 / 穿透」模式间切换，切换后墨迹保留（被占用时可用备用 `Ctrl+Alt+D`）
+- 批注按窗口/标签页附着：切到别的窗口或 Edge 标签页时只显示那一页的墨迹，切回来自动恢复；最多记住 24 个非活动页（LRU 淘汰），当前工具与颜色全局保持
 - 画笔、橡皮擦、撤销、清空、6 种颜色，顶部工具栏可点
 - 真实数位板压感：通过 Win32 `WM_POINTER` 读取笔压，压力越大笔迹越粗；鼠标或无压感的笔回退到运笔速度模拟（快细慢粗）
 - 防误触：触摸输入（手指/手掌）被吞掉，不会画出笔迹；只有笔尖接触才落笔（笔尾橡皮与侧键暂不参与绘制）
@@ -53,8 +54,10 @@ pwsh -NoProfile -File scripts/build.ps1 -Task build -Dev
 
 ```
 main.blood          入口与组合根：ui.app.Runner 主循环、窗口重建、热键重注册
-app.blood           App 状态、Msg 定义、App.handle 纯状态迁移
-config.blood        所有可调常量（窗口尺寸、笔宽参数、分页预算、热键 id/虚拟键码）
+app.blood           App 状态、Msg 定义、App.handle 纯状态迁移、分页墨迹记忆（LRU）
+config.blood        所有可调常量（窗口尺寸、笔宽参数、分页预算、热键 id/虚拟键码、页面轮询）
+page.blood          平台适配：当前前台窗口/标签页的页面 key（FFI 封装）
+win/page_win.c      平台垫片：前台窗口 HWND + 标题 FNV-1a 哈希作为页面 key，覆盖层为前台时保持上一 key
 palette.blood       调色板：INK_* 常量与 ink_color 映射
 ink.blood           墨迹领域模型与纯操作：InkDoc / Stroke / Ink / InkPage，落笔、延伸、擦除、撤销、分页规划
 render.blood        渲染适配：按 InkPage 把 InkDoc 画到 ui.canvas.Ctx
@@ -67,7 +70,7 @@ win/pen_win.c       平台垫片：子类化覆盖层窗口，截获 WM_POINTER 
 win/icon_win.c      平台垫片：加载 exe 内嵌图标资源（ID 101）并 WM_SETICON 到覆盖层窗口
 assets/             应用图标（screenink.ico 多尺寸 + PNG 源图）
 *_tests.blood       纯逻辑单元测试（ink / palette / app / pen），不依赖窗口宿主
-scripts/build.ps1   可复现的 check / test / lint / build 脚本；build 后把 assets/screenink.ico 嵌入 exe
+scripts/build.ps1   可复现的 check / test / lint / build 脚本；build 后把 PE 子系统改为 Windows GUI 并嵌入 assets/screenink.ico
 docs/               架构说明与路线图
 ```
 
@@ -75,6 +78,7 @@ docs/               架构说明与路线图
 
 ## 已知限制
 
+- **页面级记忆的边界**：页面 key 是前台窗口 HWND 与窗口标题的哈希，所以 PPT 目前按整个演示文件算一页（幻灯片级需要 UIA，后续再做）；浏览器靠标题变化区分标签页，同标题的两个标签会合并，SPA 标题不变视为同一页；页面一旦切换，窗口移动/缩放后墨迹不会跟随（后续改相对客户区坐标）；会话内记忆，不落盘
 - **压感只覆盖笔尖**：通过子类化覆盖层窗口拦截 `WM_POINTER`，只把主笔尖（`PT_PEN` + 第一按钮）转成绘制；笔尾橡皮、侧键、倾斜/旋转暂不生效。鼠标与不支持压感的设备仍按速度模拟笔宽
 - **真实数位板尚未实机手测**：压感匹配与笔宽差异已用合成 `WM_POINTER` 注入验证（同一设备上低/中/高压力线条粗细不同、触摸不落墨），但不同驱动/数位板的坐标缩放与压力曲线可能需要按机器微调
 - 书写模式与穿透模式切换会关闭并重建覆盖层窗口（`ignores_mouse` 是开窗属性）

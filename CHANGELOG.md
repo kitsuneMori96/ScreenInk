@@ -16,6 +16,8 @@
 - 新增 `pen_tests.blood`，并补充压力笔宽映射、压力优先于速度、回退速度与压力经 `Msg` 传递的测试（共 27 个纯逻辑单测）
 - 分页规划测试：空/小文档单页、新笔画溢出新页、单笔超页抽样、超大笔前后笔画独立页、短笔画多页不超预算（共 29 个纯逻辑单测）
 - 应用图标：本地 Qwen-Image 生成石墨底 + 珊瑚红 S 形墨迹 + 白色笔尖图标，输出多尺寸 `assets/screenink.ico`；`scripts/build.ps1` 构建后把图标写入 exe 资源（ID 101），`win/icon_win.c` 在运行期给覆盖层窗口设置大/小图标（`icon.blood`）
+- 按窗口/标签页记忆批注：`win/page_win.c` + `page.blood` 用前台 HWND 与标题哈希作为页面 key；`main.blood` 每 120ms 轮询并通过 `Msg.Context` 交给 `App.switch_page`，切页自动显隐对应墨迹，最多保留 24 个非活动页（LRU，空页不保存）；工具/颜色保持全局
+- 新增分页上下文单测：切页/回切、工具与颜色跨页保持、撤销/清空只影响当前页、LRU 淘汰（共 33 个纯逻辑单测）
 
 ### Changed
 
@@ -34,6 +36,7 @@
 - 修复分页后第一笔/换页时的 `Up` 丢失导致画笔保持绘制状态、后续悬停移动被接到当前笔迹拉出额外斜线的问题：`view.draw` 用固定的全屏 `ink-input` 节点承接 `on_input`，不随页数变化
 - 修复合成笔迹出现到物理鼠标光标位置的斜线：`win/pen_win.c` 在笔接触期间吞掉系统补发的无 `MK_LBUTTON` 的 `WM_MOUSEMOVE`
 - 修复长文档超出画布 256 段上限的问题：现在由分页保证每页 ≤250 段，仅单笔超过一页时按最小可行步长抽样
+- 修复直接启动 `screenink.exe` 时弹出控制台窗口并抢走前台焦点、导致页面记忆拿不到底层窗口的问题：`scripts/build.ps1` 在链接后把 PE 子系统从 console（3）改为 Windows GUI（2）
 - 修复合成的鼠标事件全部得到相同笔宽的问题：压力样本按 `blood_ui_now_ns()` 时间戳与 `InputEvent.time_ns` 配对（2ms 容差，命中后消费一次），避免旧笔压污染后续真实鼠标事件
 - `WM_POINTERUP` 的 `pressure` 字段残留上一帧值，改为仅在 `penMask & PEN_MASK_PRESSURE` 时采信压力，避免抬笔被误判
 

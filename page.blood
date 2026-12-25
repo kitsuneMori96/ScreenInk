@@ -1,0 +1,17 @@
+namespace screenink
+
+// Platform adapter: identifies the page under the overlay so ink can be bound to it. The Win32
+// shim `win/page_win.c` keys the foreground window by its HWND and caption; browser tab switches
+// change that caption, so each tab is a separate page while the same tab always maps back to the
+// same key. Pure page-bookkeeping rules live in `app.blood`/`ink.blood`; this file only wraps FFI.
+
+extern service PageWin {
+    fn current(host: u64) -> u64 = "screenink_page_current"
+}
+
+/// Key of the page currently under the overlay, or `0` when it cannot be determined.
+/// `host` is the opaque token from `Runner.window_handle`; the shim resolves the overlay itself
+/// and keeps the previous key while the overlay/foreground is unavailable.
+pub fn current_page_id(host: u64) -> u64 needs { PageWin } {
+    PageWin.current(host)
+}

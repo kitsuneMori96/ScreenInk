@@ -1,99 +1,120 @@
 namespace screenink
 
 // Composition root. Wires the pure app state (`app.blood`), the view (`view.blood`) and the
-// platform adapters (`overlay.blood`, `pen.blood`, `icon.blood`, `input.blood`) around
-// `ui.app.Runner`.
+// platform adapters (`overlay.blood`, `pen.blood`, `icon.blood`, `page.blood`, `input.blood`)
+// around `ui.app.Runner`.
 //
 // The Runner loop below follows the canonical multi-turn pattern from the `ui.app` package:
 // each turn declares the window, pumps draws/messages until the turn completes, and releases
 // the window host on exit. Window handles never escape this file except to the platform
-// adapters (`register_hotkeys`, `attach_pen`, `attach_icon`).
+// adapters (`register_hotkeys`, `attach_pen`, `attach_icon`, `current_page_id`).
 
 /// Process entry point. Returns 0 on a normal close, 2 if the overlay could not be opened.
 pub fn main() -> u8 {
     provide { ui.WindowHost } {
         provide { PenWin } {
             provide { IconWin } {
-                let r = ui.app.Runner.open<Win, Msg>()
-                defer r.close()
-                defer detach_pen()
-                r.set_quit_policy(ui.app.QuitPolicy.Explicit)
-                let app = App.new()
-                let opened = false
-                let clean = true
-                defer { if !clean { r.abort_turn() } }
+                provide { PageWin } {
+                    let r = ui.app.Runner.open<Win, Msg>()
+                    defer r.close()
+                    defer detach_pen()
+                    r.set_quit_policy(ui.app.QuitPolicy.Explicit)
+                    let app = App.new()
+                    let opened = false
+                    let clean = true
+                    defer { if !clean { r.abort_turn() } }
 
-                while !r.should_exit() {
-                    clean = false
+                    while !r.should_exit() {
+                        clean = false
 
-                    // `ignores_mouse` is an open-time window flag: when the desired mode differs from
-                    // the mode the overlay was opened with, close it now and reopen on the next turn.
-                    if opened && app.applied != app.interactive {
-                        app.applied = app.interactive
-                        app.hot_handle = 0u64
-                        r.sh.clear()
-                        r.reconcile_windows()
-                        clean = true
-                        continue
-                    }
-
-                    r.sh.clear()
-                    r.sh.window_with(Win {}, WINDOW_TITLE, overlay_spec(app.interactive))
-                    r.reconcile_windows()
-
-                    // A fresh HWND (first turn, or after a mode reopen) needs its hotkeys
-                    // re-registered and the pen pressure subclass + icon (re)attached.
-                    let h = r.window_handle(Win {})
-                    if h != 0u64 && h != app.hot_handle {
-                        register_hotkeys(h)
-                        attach_pen(h)
-                        attach_icon(h)
-                        app.hot_handle = h
-                    }
-
-                    if !opened {
-                        app.applied = app.interactive
-                        if !r.is_open(Win {}) {
+                        // `ignores_mouse` is an open-time window flag: when the desired mode differs from
+                        // the mode the overlay was opened with, close it now and reopen on the next turn.
+                        if opened && app.applied != app.interactive {
+                            app.applied = app.interactive
+                            app.hot_handle = 0u64
+                            r.sh.clear()
+                            r.reconcile_windows()
                             clean = true
-                            return 2u8
+                            continue
                         }
-                        opened = true
-                    }
 
-                    let pump = r.begin_pre_shell()
-                    loop {
-                        match move pump {
-                            .Done => {
-                                if r.is_post_route() { break }
-                                if r.check_quit_after_step() { clean = true; return 0u8 }
-                                let qp = r.maybe_queue_quit()
-                                if !(qp is .Done) {
-                                    pump = move qp
-                                    continue
-                                }
-                                r.reconcile_wakes()
-                                r.begin_post_route()
-                                pump = r.poll_and_begin_route()
+                        r.sh.clear()
+                        r.sh.window_with(Win {}, WINDOW_TITLE, overlay_spec(app.interactive))
+                        // Sample the foreground page periodically; `PageTick` is resolved in `.On`.
+                        r.sh.every("page-watch", std.time.millis(PAGE_POLL_MS), Msg.PageTick)
+                        r.reconcile_windows()
+
+                        // A fresh HWND (first turn, or after a mode reopen) needs its hotkeys
+                        // re-registered and the pen pressure subclass + icon (re)attached.
+                        let h = r.window_handle(Win {})
+                        if h != 0u64 && h != app.hot_handle {
+                            register_hotkeys(h)
+                            attach_pen(h)
+                            attach_icon(h)
+                            let id = current_page_id(h)
+                            if id != 0u64 {
+                                app.handle(.Context { id })
                             }
-                            .Draw { slot } => {
-                                let leased = r.take_slot(slot)
-                                if move leased is .Some(lw) {
-                                    defer r.restore_slot(slot, move lw)
-                                    draw(app, mut lw.session.scene.draft)
-                                }
-                                pump = r.after_draw()
-                            }
-                            .On { slot, msg } => {
-                                let sink = r.begin_on_any(slot)
-                                app.handle(move msg)
-                                pump = r.end_on_any(slot, move sink)
-                            }
-                            .ShellChange { .. } => { pump = .Done }
+                            app.hot_handle = h
                         }
+
+                        if !opened {
+                            app.applied = app.interactive
+                            if !r.is_open(Win {}) {
+                                clean = true
+                                return 2u8
+                            }
+                            opened = true
+                        }
+
+                        let pump = r.begin_pre_shell()
+                        loop {
+                            match move pump {
+                                .Done => {
+                                    if r.is_post_route() { break }
+                                    if r.check_quit_after_step() { clean = true; return 0u8 }
+                                    let qp = r.maybe_queue_quit()
+                                    if !(qp is .Done) {
+                                        pump = move qp
+                                        continue
+                                    }
+                                    r.reconcile_wakes()
+                                    r.begin_post_route()
+                                    pump = r.poll_and_begin_route()
+                                }
+                                .Draw { slot } => {
+                                    let leased = r.take_slot(slot)
+                                    if move leased is .Some(lw) {
+                                        defer r.restore_slot(slot, move lw)
+                                        draw(app, mut lw.session.scene.draft)
+                                    }
+                                    pump = r.after_draw()
+                                }
+                                .On { slot, msg } => {
+                                    let sink = r.begin_on_any(slot)
+                                    let before_page = app.page
+                                    if msg is .PageTick {
+                                        let id = current_page_id(app.hot_handle)
+                                        if id != 0u64 {
+                                            app.handle(.Context { id })
+                                        }
+                                    } else {
+                                        app.handle(move msg)
+                                    }
+                                    // Page switches only change what the view paints, so redraw the
+                                    // overlay in place instead of rebuilding the window.
+                                    if app.page != before_page {
+                                        r.invalidate(Win {})
+                                    }
+                                    pump = r.end_on_any(slot, move sink)
+                                }
+                                .ShellChange { .. } => { pump = .Done }
+                            }
+                        }
+                        clean = true
                     }
-                    clean = true
+                    0u8
                 }
-                0u8
             }
         }
     }

@@ -219,6 +219,37 @@ function Set-ExeIcon {
     Write-Host "> embedded icon $([System.IO.Path]::GetFileName($IcoPath)) -> $([System.IO.Path]::GetFileName($ExePath))"
 }
 
+# Blood 0.0.22 links a console-subsystem PE (`Subsystem = 3`), which spawns a console window
+# when screenink.exe is started outside a terminal. That would steal focus from the page the
+# overlay annotates (and break page binding). Flip the PE optional-header Subsystem field to
+# Windows GUI (`2`) after linking; the CRT entry point still calls `main`.
+function Set-GuiSubsystem {
+    param([string]$ExePath)
+    $fs = [System.IO.File]::Open($ExePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite)
+    try {
+        $br = New-Object System.IO.BinaryReader($fs)
+        $fs.Position = 0x3C
+        $peOff = $br.ReadInt32()
+        $fs.Position = $peOff
+        $sig = $br.ReadUInt32()
+        if ($sig -ne 0x00004550) { throw "not a PE file: $ExePath" }
+        $optOff = $peOff + 4 + 20
+        $fs.Position = $optOff
+        $magic = $br.ReadUInt16()
+        if ($magic -ne 0x10B -and $magic -ne 0x20B) { throw "unknown PE optional header magic 0x$($magic.ToString('X'))" }
+        $subOff = $optOff + 68
+        $fs.Position = $subOff
+        $sub = $br.ReadUInt16()
+        if ($sub -ne 2) {
+            $fs.Position = $subOff
+            $bw = New-Object System.IO.BinaryWriter($fs)
+            $bw.Write([uint16]2)
+            $bw.Flush()
+            Write-Host "> PE subsystem $sub -> 2 (Windows GUI)"
+        }
+    } finally { $fs.Dispose() }
+}
+
 if (-not $OutFile) { $OutFile = Join-Path $repoRoot 'screenink.exe' }
 
 $tasks = if ($Task -eq 'all') { @('check', 'test', 'lint', 'build') } else { @($Task) }
@@ -241,6 +272,7 @@ foreach ($t in $tasks) {
             $buildArgs = @('build', 'screenink.main', '-o', $OutFile)
             if ($Dev) { $buildArgs = @('build', 'screenink.main', '--dev', '-o', $OutFile) }
             Invoke-Blood -Arguments $buildArgs
+            Set-GuiSubsystem -ExePath $OutFile
             $ico = Join-Path $repoRoot 'assets\screenink.ico'
             if (Test-Path -LiteralPath $ico -PathType Leaf) {
                 Set-ExeIcon -ExePath $OutFile -IcoPath $ico

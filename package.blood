@@ -10,12 +10,13 @@ Package {
     ]
     // Win32 shims: `win/pen_win.c` translates WM_POINTER pen input into the mouse events `ui`
     // consumes and exposes timestamped pressure samples (see pen.blood); `win/icon_win.c`
-    // attaches the app icon resource (ID 101) to the overlay window (see icon.blood).
+    // attaches the application icon resource (ID 101) to the overlay window (see icon.blood);
+    // `win/page_win.c` keys the foreground window/title so ink can stick to its page (page.blood).
     // `scripts/build.ps1` embeds `assets/screenink.ico` into screenink.exe after linking.
     ffi: .Some { value: Ffi {
-        symbols: ["screenink_pen_*", "screenink_icon_*"]
+        symbols: ["screenink_pen_*", "screenink_icon_*", "screenink_page_*"]
         windows: Link {
-            c_sources: ["win/pen_win.c", "win/icon_win.c"]
+            c_sources: ["win/pen_win.c", "win/icon_win.c", "win/page_win.c"]
             c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-D_WIN32_WINNT=0x0A00"]
             libs: ["user32"]
         }

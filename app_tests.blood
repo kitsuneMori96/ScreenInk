@@ -104,3 +104,101 @@ test "undo during an active gesture keeps the overlay interactive" {
     assert !a.doc.is_drawing()
     assert a.interactive
 }
+
+test "page context binds ink and restores it on return" {
+    let a = App.new()
+    a.handle(.Context { id: 100u64 })
+    add_dot(mut a, 1.0, 1.0)
+    add_dot(mut a, 2.0, 2.0)
+    assert a.doc.stroke_count() == 2u64
+
+    a.handle(.Context { id: 200u64 })
+    assert a.page == 200u64
+    assert a.doc.stroke_count() == 0u64
+    add_dot(mut a, 3.0, 3.0)
+    assert a.doc.stroke_count() == 1u64
+
+    // Repeating the active context must not reset or duplicate anything.
+    a.handle(.Context { id: 200u64 })
+    assert a.doc.stroke_count() == 1u64
+
+    a.handle(.Context { id: 100u64 })
+    assert a.doc.stroke_count() == 2u64
+    a.handle(.Context { id: 200u64 })
+    assert a.doc.stroke_count() == 1u64
+
+    // Unknown contexts are ignored; an unseen page starts empty without touching stored pages.
+    a.handle(.Context { id: 0u64 })
+    assert a.page == 200u64
+    assert a.doc.stroke_count() == 1u64
+    a.handle(.Context { id: 300u64 })
+    assert a.doc.stroke_count() == 0u64
+    a.handle(.Context { id: 100u64 })
+    assert a.doc.stroke_count() == 2u64
+}
+
+test "tool and color stay global across page switches" {
+    let a = App.new()
+    a.handle(.Context { id: 1u64 })
+    a.handle(.Color { ink: INK_BLUE })
+    add_dot(mut a, 0.0, 0.0)
+    a.handle(.Eraser)
+
+    a.handle(.Context { id: 2u64 })
+    assert a.doc.ink() == INK_BLUE
+    let eraser = a.doc.tool()
+    assert eraser is .Eraser
+
+    // Picking a color returns to the pen (OneNote-like) and updates the global brush too.
+    a.handle(.Color { ink: INK_GREEN })
+    add_dot(mut a, 5.0, 5.0)
+    assert a.doc.stroke_count() == 1u64
+    assert a.doc.strokes[0].ink == INK_GREEN
+
+    a.handle(.Context { id: 1u64 })
+    assert a.doc.stroke_count() == 1u64
+    assert a.doc.strokes[0].ink == INK_BLUE
+    assert a.doc.ink() == INK_GREEN
+    let pen = a.doc.tool()
+    assert pen is .Pen
+}
+
+test "undo and clear only affect the active page" {
+    let a = App.new()
+    a.handle(.Context { id: 11u64 })
+    add_dot(mut a, 0.0, 0.0)
+    add_dot(mut a, 10.0, 0.0)
+    a.handle(.Context { id: 22u64 })
+    add_dot(mut a, 20.0, 0.0)
+    assert a.doc.stroke_count() == 1u64
+
+    a.handle(.Undo)
+    assert a.doc.stroke_count() == 0u64
+    a.handle(.Context { id: 11u64 })
+    assert a.doc.stroke_count() == 2u64
+
+    a.handle(.Clear)
+    assert a.doc.stroke_count() == 0u64
+    a.handle(.Context { id: 22u64 })
+    assert a.doc.stroke_count() == 0u64
+    a.handle(.Context { id: 11u64 })
+    assert a.doc.stroke_count() == 0u64
+}
+
+test "saved pages are capped and the oldest page is evicted" {
+    let a = App.new()
+    let k: u64 = 0u64
+    while k < BOARD_LIMIT + 1u64 {
+        a.handle(.Context { id: k + 1u64 })
+        add_dot(mut a, k.to_f32(), 0.0)
+        k += 1u64
+    }
+    // Page 1 is the oldest when page BOARD_LIMIT+1 is saved on leaving for a fresh page.
+    a.handle(.Context { id: 9999u64 })
+    a.handle(.Context { id: 1u64 })
+    assert a.doc.stroke_count() == 0u64
+    a.handle(.Context { id: 2u64 })
+    assert a.doc.stroke_count() == 1u64
+    a.handle(.Context { id: BOARD_LIMIT + 1u64 })
+    assert a.doc.stroke_count() == 1u64
+}

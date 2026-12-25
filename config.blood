@@ -50,3 +50,12 @@ pub const HOTKEY_ERASER_ALT: u32 = 6u32
 pub const VK_Z: u64 = 0x5Au64
 pub const VK_D: u64 = 0x44u64
 pub const VK_E: u64 = 0x45u64
+
+/// How often (milliseconds) the overlay samples the foreground window/title to decide which
+/// page's ink to show. Small enough to feel instant after Alt+Tab/tab switches, cheap enough to
+/// wake the event loop only a few times per second while pass-through.
+pub const PAGE_POLL_MS: i64 = 120i64
+
+/// Maximum number of inactive pages whose ink is remembered. Each page is saved when you leave
+/// it; the oldest page is dropped past this limit so long sessions keep bounded memory.
+pub const BOARD_LIMIT: u64 = 24u64

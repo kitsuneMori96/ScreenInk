@@ -18,17 +18,33 @@ pub enum Msg {
     Down { x: f32, y: f32, t: u64, pressure: Option<f32> }
     Move { x: f32, y: f32, t: u64, pressure: Option<f32> }
     Up
+    /// Foreground page/window changed to `id` (0 means unknown and is ignored).
+    Context { id: u64 }
+    /// Periodic poll tick from the shell timer; the main loop resolves it to `.Context`.
+    PageTick
 }
 
-/// Application state: the ink document plus overlay bookkeeping used by the main loop.
+/// One inactive page: ink is bound to the foreground window/page it was drawn on, so leaving a
+/// page saves its strokes here and returning restores them. The active page lives in `App.doc`.
+priv struct SavedPage {
+    key: u64
+    strokes: Vec<Stroke>
+}
+
+/// Application state: the active page's ink document, remembered inactive pages, and overlay
+/// bookkeeping used by the main loop.
 pub struct App {
     pub doc: InkDoc
     /// Desired mode: true = drawing (overlay captures input), false = pass-through.
-    pub interactive: bool = false,
+    pub interactive: bool = false
     /// Raw handle the global hotkeys were registered on; 0 = not registered yet.
-    pub hot_handle: u64 = 0u64,
+    pub hot_handle: u64 = 0u64
     /// `interactive` value the currently open overlay window was created with.
-    pub applied: bool = false,
+    pub applied: bool = false
+    /// Key of the page whose ink `doc` currently holds; 0 until the first context is known.
+    pub page: u64 = 0u64
+    /// Inactive pages remembered in least-recently-left order (oldest first).
+    priv pages: Vec<SavedPage> = []
 }
 
 /// Fresh app: pass-through overlay, empty document, pen selected.
@@ -53,6 +69,77 @@ pub fn App.handle(mut a: App, move msg: Msg) {
         .Color { ink } => a.doc.select_color(ink),
         .Down { x, y, t, pressure } => a.doc.pointer_down(x, y, t, pressure),
         .Move { x, y, t, pressure } => a.doc.pointer_move(x, y, t, pressure),
-        .Up => a.doc.pointer_up()
+        .Up => a.doc.pointer_up(),
+        .Context { id } => a.switch_page(id),
+        .PageTick => {}
     }
+}
+
+/// Switches ink to page `id` (OneNote-style page binding): the current page's strokes are saved
+/// and the target page's strokes are loaded (none for a page never drawn on). The current tool
+/// and color are global preferences and survive the switch for every page. `0` means unknown and
+/// keeps the current page; the very first known context claims any pre-context ink.
+fn App.switch_page(mut a: App, id: u64) {
+    if id == 0u64 || id == a.page {
+        return
+    }
+    if a.page == 0u64 {
+        a.page = id
+        return
+    }
+    let tool = a.doc.tool()
+    let ink = a.doc.ink()
+    a.doc.pointer_up()
+    let leaving = std.mem.take(mut a.doc.strokes)
+    if leaving.len() > 0u64 {
+        // Active pages are not in the store, but drop a stale entry for the same key defensively.
+        let ignored = take_saved(mut a.pages, a.page)
+        a.pages = ignored.1
+        a.pages.push(SavedPage { key: a.page, strokes: leaving })
+        trim_saved(mut a.pages)
+    }
+    let loaded = take_saved(mut a.pages, id)
+    let target = loaded.0
+    a.pages = loaded.1
+    a.page = id
+    a.doc.strokes = target
+    a.doc.pointer_up()
+    // Restore the global brush after loading the page's strokes.
+    a.doc.select_color(ink)
+    a.doc.set_tool(tool)
+}
+
+/// Removes the stored page for `key`, returning `(strokes, remaining_pages)`. The strokes are
+/// empty when the key was not stored (a fresh page).
+priv fn take_saved(mut pages: Vec<SavedPage>, key: u64) -> (Vec<Stroke>, Vec<SavedPage>) {
+    let target: Vec<Stroke> = []
+    let kept: Vec<SavedPage> = []
+    let found = false
+    for p in move std.mem.take(mut pages) {
+        if p.key == key && !found {
+            target = p.strokes
+            found = true
+        } else {
+            kept.push(p)
+        }
+    }
+    (target, kept)
+}
+
+/// Keeps at most `BOARD_LIMIT` inactive pages by dropping the oldest ones. Saved pages are in
+/// least-recently-left order (new pages are appended), so the oldest sit at the front.
+priv fn trim_saved(mut pages: Vec<SavedPage>) {
+    let extra = if pages.len() > BOARD_LIMIT { pages.len() - BOARD_LIMIT } else { 0u64 }
+    if extra == 0u64 {
+        return
+    }
+    let kept: Vec<SavedPage> = []
+    let i: u64 = 0u64
+    for p in move std.mem.take(mut pages) {
+        if i >= extra {
+            kept.push(p)
+        }
+        i += 1u64
+    }
+    pages = kept
 }
