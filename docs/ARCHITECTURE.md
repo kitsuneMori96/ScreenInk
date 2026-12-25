@@ -54,7 +54,7 @@
   - `undo`/`redo` 依次回放历史（笔迹、橡皮、清空），并结束手势；空栈/空文档上是 no-op。新的落笔或橡皮步骤会清空 redo 栈。
   - `clear` 只在有笔画时把全部笔画作为一步 `.Clear` 推入撤销栈；清空后的 `undo` 一次恢复全部并可用 `redo` 再次清空。
   - `erase_at` 删除任何含“距指针不超过 `ERASER_RADIUS` 的已记录点”的笔迹，按整笔删除，不分裂线段；每擦掉一批记录一步 `.Erase`（带原下标，撤销时按原顺序插回）。
-  - 分页：`plan_pages` 按笔画顺序把文档切成连续区间 `InkPage { start, end, stride }`，每页墨迹线段数不超过 `PAGE_SEGMENT_BUDGET = 120`。普通页 `stride = 1`、笔画不跨页，装不下就新开一页；只有单笔本身超过预算时才独占一页，并取能放下的最小 stride。
+  - 分页：`plan_pages` 按笔画顺序生成连续区间 `InkPage { start, end, stride }`，每页最多 120 段，整帧最多 1984 段，笔画不跨页。
 
 ### App（`app.blood`）
 
@@ -98,7 +98,7 @@ HUD 按钮（鼠标或笔点按转发）───────────┤    
 - `ui.canvas` 每个 `Ctx` 最多 256 条线段（`CTX_STROKES`），超出部分被丢弃。
 - `PAGE_SEGMENT_BUDGET = 120`：每段墨迹画两次（先 `ink_outline_color()` 深色描边，再 `ink_color(ink)` 本色，均为圆头端帽，描边宽 `w + 2 * STROKE_OUTLINE_PAD`），所以每页最多 `2 * 120 = 240` 条画布线段，留 16 条余量。单点笔迹算 1 段，画成近零长度圆头线段（圆点），同样描边+本色各一次。
 - `sampled_segment_count(n, stride) = (n - 2) / stride + 1`（`n >= 2`，`stride >= 1`），对应采样下标 `0, stride, 2*stride, ...` 加上必然包含的末点 `n-1`。
-- `InkDoc.plan_pages` 把笔画按顺序装入页面：普通页 `stride = 1`、总段数不超过 120；装不下时新开一页，而不是让已有页面变粗（旧笔迹不会因新笔画而抽稀）。
+- Win32 D3D12 的 `MAX_STROKES = 4096` 由所有画布共用。扣除 HUD 预留 128 条和双层绘制开销，`InkDoc.plan_pages` 先从 1984 段中为最新一笔保留单页所需段数，再给可见旧笔各留一段，剩余额度按额外段数需求分配，步长变化或满页时换页。连每笔一段都放不下时只显示最近的笔画；原始数据不变。
 - `view.draw` 为每个 `InkPage` 在 `root` 里叠一个全屏 `stack_at("ink-page", i)` + `canvas("ink")`；`paint_page` 应用 `pan_x/pan_y` 偏移后只画该页的笔画段。`paint_stroke` 对相邻采样点用 Catmull-Rom 切线转成一个二次贝塞尔控制点（`c.quad_bezier`，仍是一条画布线段、预算不变），首尾段用端点切线退化；先画该笔全部描边段再画全部本色段（避免圆头端帽把描边盖到相邻本色段上），线宽取两端点 `w` 的平均值。HUD 与输入层不应用 pan，保持在屏幕原位。
 - 所有页面之后固定放一个全屏空 `stack("ink-input")` 并在它上面挂 `on_input`：Blood 0.0.22 的 `View.on_input` 挂在“最后关闭的节点”上，页数变化（包括第一笔让 0 页变 1 页）不能改变输入目标节点，否则按下的 `InputGrip` 会失效、首个 `Up` 丢失，`drawing` 一直为真，后续悬停 `Move` 会被接到当前笔迹上拉出斜线。
 - 代价：单笔超过 120 段时仍会被抽样，步长 > 1 时该笔会有可见折线感；“单笔拆页/预算内重采样”仍列入路线图（分段贝塞尔平滑已完成）。

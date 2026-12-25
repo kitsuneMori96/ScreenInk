@@ -16,6 +16,8 @@ pub const SCREEN_H: f32 = 864.0
 /// safety margin. `InkDoc.plan_pages` adds another canvas page when a stroke no longer fits
 /// instead of decimating the whole drawing.
 pub const PAGE_SEGMENT_BUDGET: u64 = 120u64
+// Win32 D3D12 MAX_STROKES is shared by all canvases. Reserve 128 for HUD icons.
+pub const FRAME_INK_SEGMENTS: u64 = (4096u64 - 128u64) / 2u64
 
 /// Pen thickness presets in logical pixels: thin / medium / thick (default thin). A pressure
 /// pen maps shaped normalized pressure across each preset's `MIN..=MAX` range (light touches

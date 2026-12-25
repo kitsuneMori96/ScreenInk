@@ -294,13 +294,9 @@ pub struct InkPage {
     pub stride: u64
 }
 
-/// Smallest stride (>= 1) at which a stroke of `point_count` points fits one page.
-priv fn stride_for_page(point_count: u64) -> u64 {
-    let stride: u64 = 1u64
-    while sampled_segment_count(point_count, stride) > PAGE_SEGMENT_BUDGET {
-        stride += 1u64
-    }
-    stride
+priv fn fitting_stride(n: u64, budget: u64) -> u64 {
+    if n < 2u64 { return 1u64 }
+    (n - 2u64) / budget + 1u64
 }
 
 /// Canvas segments a stroke costs on a page: sampled segments for polylines, one for a dot.
@@ -312,41 +308,45 @@ priv fn stroke_page_segments(point_count: u64, stride: u64) -> u64 {
     }
 }
 
-/// Splits the document into canvas pages in stroke order. Each page is a contiguous run of
-/// strokes drawn at one stride, and a stroke is never split across pages. New strokes spill
-/// into a new page instead of making every earlier page coarser, so existing handwriting keeps
-/// full detail as the document grows. Only a single stroke longer than a whole page is sampled
-/// (at its smallest fitting stride) on a page of its own.
+/// Reserve the newest stroke, then distribute the remaining frame budget proportionally
+/// among older strokes, guaranteeing one segment per visible stroke (including taps).
 pub fn InkDoc.plan_pages(d: InkDoc) -> Vec<InkPage> {
     let pages: Vec<InkPage> = []
     let total = d.strokes.len()
-    let start: u64 = 0u64
-    let segments: u64 = 0u64
-    let ix: u64 = 0u64
-    while ix < total {
+    if total == 0u64 { return pages }
+    let last = total - 1u64
+    let count = d.strokes[last].pts.len()
+    let newest = stroke_page_segments(count, fitting_stride(count, PAGE_SEGMENT_BUDGET))
+    let available = FRAME_INK_SEGMENTS - newest
+    let start = if last > available { last - available } else { 0u64 }
+    let spare = available - (last - start)
+    let demand = 0u64
+    for i in start..last {
+        let n = d.strokes[i].pts.len()
+        demand += stroke_page_segments(n, fitting_stride(n, PAGE_SEGMENT_BUDGET)) - 1u64
+    }
+    let segments = 0u64
+    let stride = 1u64
+    for ix in start..total {
         let n = d.strokes[ix].pts.len()
-        let segs = stroke_page_segments(n, 1u64)
-        if segs > PAGE_SEGMENT_BUDGET {
-            if ix > start {
-                pages.push(InkPage { start, end: ix, stride: 1u64 })
-            }
-            pages.push(InkPage { start: ix, end: ix + 1u64, stride: stride_for_page(n) })
-            ix += 1u64
+        let step = fitting_stride(n, PAGE_SEGMENT_BUDGET)
+        let cost = stroke_page_segments(n, step)
+        if ix < last && demand > spare {
+            let target = 1u64 + (cost - 1u64) * spare / demand
+            step = fitting_stride(n, target)
+            demand -= cost - 1u64
+            cost = stroke_page_segments(n, step)
+            spare -= cost - 1u64
+        }
+        if ix > start && (stride != step || segments + cost > PAGE_SEGMENT_BUDGET) {
+            pages.push(InkPage { start, end: ix, stride })
             start = ix
             segments = 0u64
-        } else {
-            if segments + segs > PAGE_SEGMENT_BUDGET && ix > start {
-                pages.push(InkPage { start, end: ix, stride: 1u64 })
-                start = ix
-                segments = 0u64
-            }
-            segments += segs
-            ix += 1u64
         }
+        stride = step
+        segments += cost
     }
-    if total > start {
-        pages.push(InkPage { start, end: total, stride: 1u64 })
-    }
+    pages.push(InkPage { start, end: total, stride })
     pages
 }
 

@@ -628,6 +628,38 @@ test "strokes around an oversized stroke keep full detail on their own pages" {
     assert pages[2].stride == 1u64
 }
 
+test "dense writing leaves room for HUD and newest stroke across all canvases" {
+    let d = InkDoc.new()
+    for k in 0..60u64 {
+        add_polyline(mut d, 0.0, k.to_f32(), 101u64)
+    }
+    let used = 0u64
+    let next = 0u64
+    let pages = d.plan_pages()
+    for page in pages {
+        assert page.start == next
+        let cost = sampled_segment_count(101u64, page.stride) * (page.end - page.start)
+        assert cost <= PAGE_SEGMENT_BUDGET
+        used += cost
+        next = page.end
+    }
+    assert next == 60u64
+    assert pages[pages.len() - 1u64].stride == 1u64
+    assert used * 2u64 + 128u64 <= 4096u64
+    assert d.strokes[0].pts.len() == 101u64
+}
+
+test "tap overflow keeps newest ink and retains original dots" {
+    let d = InkDoc.new()
+    for i in 0..2000u64 {
+        add_polyline(mut d, 0.0, i.to_f32(), 1u64)
+    }
+    let pages = d.plan_pages()
+    assert pages[0].start == 2000u64 - FRAME_INK_SEGMENTS
+    assert pages[pages.len() - 1u64].end == 2000u64
+    assert d.strokes.len() == 2000u64
+}
+
 test "many short strokes never push any page past the segment budget" {
     let d = InkDoc.new()
     let k: u64 = 0u64

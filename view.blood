@@ -169,7 +169,7 @@ priv fn hud_slot_under(hovered: ui.Id, hud_id: ui.Id) -> u64 {
 pub fn draw(app: App, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { w: .Fixed(SCREEN_W), h: .Fixed(SCREEN_H) }, |mut v| {
         // One stacked full-screen canvas per `InkPage`: a canvas holds at most 256 segments, so
-        // paging keeps every stroke at full detail instead of decimating the whole document.
+        // the planner also accounts for the shared D3D12 frame limit.
         let pages = app.doc.plan_pages()
         for i in 0..pages.len() {
             let page = pages[i]

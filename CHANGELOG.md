@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- 修复连续书写超过 D3D12 整帧绘制上限后工具图标和新笔迹消失的问题。密集时降低旧笔迹显示精度，优先保留最新一笔和 HUD。
+
 ### Added
 
 - `scripts/build.ps1`：一条命令完成 check / test / lint / build，自动定位 Blood、Clang 并导入 MSVC 环境；首次运行时自动拉取依赖包
