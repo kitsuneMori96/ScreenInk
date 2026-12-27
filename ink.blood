@@ -51,9 +51,9 @@ pub enum History {
     /// Redo: remove strokes at these descending indices (and rebuild a `.Erase` entry).
     EraseBack { at: Vec<u64> }
     /// Undo: restore every stroke that Clear removed.
-    Clear { strokes: Vec<Stroke> }
+    Clear { strokes: Vec<Stroke>, reset: bool, x: f32, y: f32 }
     /// Redo: remove every stroke again (and rebuild a `.Clear` entry).
-    ClearBack
+    ClearBack { reset: bool }
 }
 
 /// A page's full ink state: what stays on the page, what undo/redo can still reach, and the
@@ -311,13 +311,17 @@ priv fn stroke_page_segments(point_count: u64, stride: u64) -> u64 {
 /// Reserve the newest stroke, then distribute the remaining frame budget proportionally
 /// among older strokes, guaranteeing one segment per visible stroke (including taps).
 pub fn InkDoc.plan_pages(d: InkDoc) -> Vec<InkPage> {
+    d.plan_budget(FRAME_INK_SEGMENTS)
+}
+
+pub fn InkDoc.plan_budget(d: InkDoc, budget: u64) -> Vec<InkPage> {
     let pages: Vec<InkPage> = []
     let total = d.strokes.len()
     if total == 0u64 { return pages }
     let last = total - 1u64
     let count = d.strokes[last].pts.len()
     let newest = stroke_page_segments(count, fitting_stride(count, PAGE_SEGMENT_BUDGET))
-    let available = FRAME_INK_SEGMENTS - newest
+    let available = budget - newest
     let start = if last > available { last - available } else { 0u64 }
     let spare = available - (last - start)
     let demand = 0u64
@@ -400,11 +404,16 @@ pub fn InkDoc.put_page(mut d: InkDoc, move page: PageInk) {
 /// Removes every stroke as one undoable step and stops the current gesture. Clearing an empty
 /// page is a no-op and keeps existing history.
 pub fn InkDoc.clear(mut d: InkDoc) {
+    d.clear_view(false)
+}
+
+pub fn InkDoc.clear_view(mut d: InkDoc, reset: bool) {
     d.drawing = false
     d.panning = false
-    if d.strokes.len() > 0u64 {
+    if d.strokes.len() > 0u64 || (reset && (d.pan_x != 0.0 || d.pan_y != 0.0)) {
         let strokes = std.mem.take(mut d.strokes)
-        d.push_undo(.Clear { strokes })
+        d.push_undo(.Clear { strokes, reset, x: d.pan_x, y: d.pan_y })
+        if reset { d.pan_x = 0.0; d.pan_y = 0.0 }
     }
 }
 
@@ -437,12 +446,13 @@ pub fn InkDoc.undo(mut d: InkDoc) {
                     d.redo.push(.EraseBack { at })
                 }
             }
-            .Clear { strokes } => {
+            .Clear { strokes, reset, x, y } => {
+                if reset { d.pan_x = x; d.pan_y = y }
                 d.strokes = strokes
-                d.redo.push(.ClearBack)
+                d.redo.push(.ClearBack { reset })
             }
             // Redo-only entries are never pushed onto the undo stack; ignore defensively.
-            .StrokeBack { .. } | .EraseBack { .. } | .ClearBack => {}
+            .StrokeBack { .. } | .EraseBack { .. } | .ClearBack { .. } => {}
         }
     }
 }
@@ -469,9 +479,10 @@ pub fn InkDoc.redo(mut d: InkDoc) {
                 }
                 d.undo.push(.Erase { removed })
             }
-            .ClearBack => {
+            .ClearBack { reset } => {
                 let strokes = std.mem.take(mut d.strokes)
-                d.undo.push(.Clear { strokes })
+                d.undo.push(.Clear { strokes, reset, x: d.pan_x, y: d.pan_y })
+                if reset { d.pan_x = 0.0; d.pan_y = 0.0 }
             }
             // Undo-only entries never sit on the redo stack; ignore defensively.
             .Stroke | .Erase { .. } | .Clear { .. } => {}

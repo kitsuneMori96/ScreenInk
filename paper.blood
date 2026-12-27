@@ -1,0 +1,78 @@
+namespace screenink
+
+@derive(Copy, Eq)
+priv enum PaperGrip { Idle, Move, Resize, Ink }
+
+pub struct Paper {
+    pub doc: InkDoc
+    pub visible: bool = false
+    pub active: bool = false
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    priv sw: f32
+    priv sh: f32
+    priv grip: PaperGrip = .Idle
+    priv dx: f32 = 0.0
+    priv dy: f32 = 0.0
+}
+
+pub fn Paper.new(sw: f32, sh: f32) -> Paper {
+    let w = sw * PAPER_WIDTH_RATIO
+    let h = sh * PAPER_HEIGHT_RATIO
+    Paper { doc: InkDoc.new(), sw, sh, w, h, x: sw - w - HUD_RIGHT, y: (sh - h) * 0.5 }
+}
+
+pub fn Paper.contains(p: Paper, x: f32, y: f32) -> bool {
+    p.visible && x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h
+}
+
+pub fn Paper.stop(mut p: Paper) {
+    p.grip = .Idle
+    p.doc.pointer_up()
+}
+
+pub fn Paper.down(mut p: Paper, x: f32, y: f32, t: u64, pressure: Option<f32>, pen: PenMods) {
+    let u = x - p.x
+    let v = y - p.y
+    p.doc.set_pen_eraser(pen.eraser)
+    if pen.pan {
+        p.grip = .Ink
+        p.doc.pan_begin(u, v)
+    } else if v < PAPER_GRIP && u > p.w * 0.5 - PAPER_GRIP && u < p.w * 0.5 + PAPER_GRIP {
+        p.grip = .Move
+        p.dx = u
+        p.dy = v
+    } else if u > p.w - PAPER_GRIP && v > p.h - PAPER_GRIP {
+        p.grip = .Resize
+        p.dx = u - p.w
+        p.dy = v - p.h
+    } else {
+        p.grip = .Ink
+        p.doc.pointer_down(u, v, t, pressure)
+    }
+}
+
+priv fn bounded(value: f32, low: f32, high: f32) -> f32 {
+    if value > high || high < low { high } else if value < low { low } else { value }
+}
+
+pub fn Paper.drag(mut p: Paper, x: f32, y: f32, t: u64, pressure: Option<f32>, pen: PenMods) {
+    match p.grip {
+        .Idle => {}
+        .Move => {
+            p.x = bounded(x - p.dx, 0.0, p.sw - p.w)
+            p.y = bounded(y - p.dy, 0.0, p.sh - p.h)
+        }
+        .Resize => {
+            p.w = bounded(x - p.x - p.dx, PAPER_MIN_W, p.sw - p.x)
+            p.h = bounded(y - p.y - p.dy, PAPER_MIN_H, p.sh - p.y)
+        }
+        .Ink => {
+            p.doc.set_pen_eraser(pen.eraser)
+            if p.doc.is_panning() { p.doc.pan_to(x - p.x, y - p.y) }
+            else { p.doc.pointer_move(x - p.x, y - p.y, t, pressure) }
+        }
+    }
+}

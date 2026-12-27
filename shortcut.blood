@@ -1,5 +1,9 @@
 namespace screenink
 
+pub fn clear_key(paper: bool) -> u64 {
+    if paper { VK_C } else { VK_A }
+}
+
 // Platform adapter: registers drawing-mode shortcut keys as Win32 hotkeys on the overlay window.
 // The overlay is a non-activating `OverlayHud` (`WS_EX_NOACTIVATE`), so window-scoped keys from
 // `ui.View.key` never arrive; `win/shortcut_win.c` registers them with `RegisterHotKey` while
@@ -44,7 +48,7 @@ priv fn register_missing(host: u64, registered: u32, bit: u32, id: u32, vk: u64,
 /// Registers every drawing-mode shortcut not yet set in `registered` and returns the updated
 /// bitmask. Failures are non-fatal and independent per combo: a combo owned by another app only
 /// disables that shortcut, the rest keep working and the main loop can retry missing bits later.
-pub fn register_drawing_shortcuts(host: u64, registered: u32) -> u32 needs { ShortcutWin } {
+pub fn register_drawing_shortcuts(host: u64, registered: u32, paper: bool) -> u32 needs { ShortcutWin } {
     let none = ui.engine.mac_mod_bits(ui.Mods {})
     // Physical Ctrl is `Mods.cmd` and `mac_mod_bits` maps it to `UI_MOD_CMD`
     // (`MOD_CONTROL` in the shim).
@@ -52,7 +56,7 @@ pub fn register_drawing_shortcuts(host: u64, registered: u32) -> u32 needs { Sho
     let mask = registered
     mask = register_missing(host, mask, SHORTCUT_BIT_PEN, HOTKEY_KEY_PEN, VK_B, none)
     mask = register_missing(host, mask, SHORTCUT_BIT_ERASER, HOTKEY_KEY_ERASER, VK_E, none)
-    mask = register_missing(host, mask, SHORTCUT_BIT_CLEAR, HOTKEY_KEY_CLEAR, VK_C, none)
+    mask = register_missing(host, mask, SHORTCUT_BIT_CLEAR, HOTKEY_KEY_CLEAR, clear_key(paper), none)
     mask = register_missing(host, mask, SHORTCUT_BIT_UNDO, HOTKEY_KEY_UNDO, VK_Z, ctrl)
     mask = register_missing(host, mask, SHORTCUT_BIT_REDO, HOTKEY_KEY_REDO, VK_Y, ctrl)
     mask = register_missing(host, mask, SHORTCUT_BIT_SIZE_SMALLER, HOTKEY_KEY_SIZE_SMALLER, VK_OEM_4, none)

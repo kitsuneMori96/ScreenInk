@@ -44,7 +44,8 @@ pub const HOTKEY_MASK_TOGGLE: u32 = 1u32;
 pub const HOTKEY_MASK_TOGGLE_ALT: u32 = 2u32;
 pub const HOTKEY_MASK_ERASER: u32 = 4u32;
 pub const HOTKEY_MASK_ERASER_ALT: u32 = 8u32;
-pub const HOTKEY_MASK_ALL: u32 = 15u32;
+priv const HOTKEY_MASK_PAPER: u32 = 16u32;
+pub const HOTKEY_MASK_ALL: u32 = 31u32;
 
 /// Registers every global hotkey on `hwnd` that is not already set in `registered`: `Alt+Z`
 /// (toggle) with `Ctrl+Alt+D` as fallback, and `Ctrl+Shift+E` / `Ctrl+Alt+E` (eraser). Returns the
@@ -60,6 +61,11 @@ pub fn register_hotkeys(hwnd: u64, registered: u32) -> u32 needs { ui.WindowHost
     let ctrl_shift = ui.engine.mac_mod_bits(ui.Mods { ctrl: true, shift: true }).to_u64()
     let ctrl_alt = ui.engine.mac_mod_bits(ui.Mods { cmd: true, opt: true }).to_u64()
     let mask = registered
+    if (mask & HOTKEY_MASK_PAPER) == 0u32 {
+        if ui.WindowHost.register_hotkey(hwnd, HOTKEY_PAPER.to_u64(), VK_X, alt) != 0u64 {
+            mask = mask | HOTKEY_MASK_PAPER
+        }
+    }
     if (mask & HOTKEY_MASK_TOGGLE) == 0u32 {
         if ui.WindowHost.register_hotkey(hwnd, HOTKEY_TOGGLE.to_u64(), VK_Z, alt) != 0u64 {
             mask = mask | HOTKEY_MASK_TOGGLE
@@ -88,6 +94,7 @@ pub fn register_hotkeys(hwnd: u64, registered: u32) -> u32 needs { ui.WindowHost
 pub fn unregister_hotkeys(hwnd: u64) needs { ui.WindowHost } {
     // Ignoring failures is intentional: a combo that was never registered (owned by another app)
     // simply has nothing to release.
+    let _ = ui.WindowHost.unregister_hotkey(hwnd, HOTKEY_PAPER.to_u64())
     let _ = ui.WindowHost.unregister_hotkey(hwnd, HOTKEY_TOGGLE.to_u64())
     let _ = ui.WindowHost.unregister_hotkey(hwnd, HOTKEY_TOGGLE_ALT.to_u64())
     let _ = ui.WindowHost.unregister_hotkey(hwnd, HOTKEY_ERASER.to_u64())

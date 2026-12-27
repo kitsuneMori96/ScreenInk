@@ -1,5 +1,8 @@
 namespace screenink
 
+pub fn paper_bg() -> ui.Color { ui.Color.srgb(32u8, 32u8, 32u8, 1.0) }
+pub fn paper_grid() -> ui.Color { ui.Color.srgb(41u8, 62u8, 72u8, 1.0) }
+
 // Ink palette. Stroke stores a compact color id (`u8`), UI buttons and tests refer to the named
 // constants below, and `ink_color` is the only place that maps an id to a concrete `ui.Color`.
 // Keep the constants in sync with the match arms in `ink_color`.

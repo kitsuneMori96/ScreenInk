@@ -19,6 +19,7 @@ pub struct PenMods {
 @derive(Copy, Eq, Show)
 pub enum Msg {
     ToggleMode
+    TogglePaper
     TogglePanel { panel: HudPanel }
     Clear
     Undo
@@ -53,6 +54,7 @@ pub enum HudPanel { Closed, Brush, Actions }
 /// Application state: the active page's ink document, remembered inactive pages, and overlay
 /// bookkeeping used by the main loop.
 pub struct App {
+    pub paper: Paper
     pub panel: HudPanel = .Closed
     pub doc: InkDoc
     /// Desired mode: true = drawing (overlay captures input), false = pass-through.
@@ -70,7 +72,7 @@ pub struct App {
 
 /// Fresh app: pass-through overlay, empty document, pen selected.
 pub fn App.new() -> App {
-    App { doc: InkDoc.new() }
+    App { doc: InkDoc.new(), paper: Paper.new(0.0, 0.0) }
 }
 
 /// A foreground change can reveal ink even if the current page is blank.
@@ -92,14 +94,30 @@ pub fn App.handle(mut a: App, move msg: Msg) {
                 a.panel = if a.panel == panel { .Closed } else { panel }
             }
         }
+        .TogglePaper => {
+            a.panel = .Closed
+            a.doc.pointer_up()
+            a.paper.stop()
+            a.paper.visible = !a.paper.visible
+            a.interactive = a.paper.visible
+            a.paper.active = a.paper.visible
+        }
         .ToggleMode => {
+            a.paper.stop()
+            a.paper.visible = false
+            a.paper.active = false
             a.panel = .Closed
             a.interactive = !a.interactive
             a.doc.pointer_up()
         }
-        .Clear => a.doc.clear(),
-        .Undo => a.doc.undo(),
-        .Redo => a.doc.redo(),
+        .Clear => {
+            if a.paper.visible {
+                a.paper.active = true
+                a.paper.doc.clear_view(true)
+            } else { a.doc.clear() }
+        }
+        .Undo => { if a.paper.active { a.paper.doc.undo() } else { a.doc.undo() } }
+        .Redo => { if a.paper.active { a.paper.doc.redo() } else { a.doc.redo() } }
         .Pen => a.doc.set_tool(.Pen),
         .Eraser => a.doc.set_tool(.Eraser),
         .Color { ink } => a.doc.select_color(ink),
@@ -114,6 +132,14 @@ pub fn App.handle(mut a: App, move msg: Msg) {
         }
         .Down { x, y, t, pressure, pen } => {
             a.panel = .Closed
+            a.paper.active = a.paper.contains(x, y)
+            if a.paper.active {
+                a.paper.doc.select_color(a.doc.ink())
+                a.paper.doc.set_size(a.doc.size())
+                a.paper.doc.set_tool(a.doc.tool())
+                a.paper.down(x, y, t, pressure, pen)
+                return
+            }
             a.doc.set_pen_eraser(pen.eraser)
             if pen.pan {
                 a.doc.pan_begin(x, y)
@@ -122,6 +148,10 @@ pub fn App.handle(mut a: App, move msg: Msg) {
             }
         }
         .Move { x, y, t, pressure, pen } => {
+            if a.paper.active {
+                a.paper.drag(x, y, t, pressure, pen)
+                return
+            }
             a.doc.set_pen_eraser(pen.eraser)
             if a.doc.is_panning() {
                 a.doc.pan_to(x, y)
@@ -129,7 +159,7 @@ pub fn App.handle(mut a: App, move msg: Msg) {
                 a.doc.pointer_move(x, y, t, pressure)
             }
         }
-        .Up => a.doc.pointer_up(),
+        .Up => { a.doc.pointer_up(); a.paper.stop() }
         .Context { id } => a.switch_page(id),
         .PageTick => {}
     }

@@ -74,11 +74,11 @@ static const wchar_t *tray_tip_text(bool interactive) {
     return interactive
         ? L"ScreenInk \u00B7 \u4E66\u5199\u6A21\u5F0F\r\n"
           L"Alt+Z \u9000\u51FA\u4E66\u5199 \u00B7 Esc \u56DE\u7A7F\u900F \u00B7 Ctrl+Shift+E \u6A61\u76AE\r\n"
-          L"B \u753B\u7B14 \u00B7 E \u6A61\u76AE \u00B7 C \u6E05\u7A7A\r\n"
+          L"B \u753B\u7B14 \u00B7 E \u6A61\u76AE \u00B7 A \u6279\u6CE8 / C \u8349\u7A3F\r\n"
           L"Ctrl+Z/Y \u64A4\u9500/\u91CD\u505A \u00B7 [ ] \u7B14\u5BBD \u00B7 1-6 \u989C\u8272"
         : L"ScreenInk \u00B7 \u7A7F\u900F\u6A21\u5F0F\r\n"
           L"Alt+Z \u5F00\u59CB\u4E66\u5199 \u00B7 Ctrl+Shift+E \u6A61\u76AE\r\n"
-          L"\u4E66\u5199\uFF1AB \u753B\u7B14 \u00B7 E \u6A61\u76AE \u00B7 C \u6E05\u7A7A\r\n"
+          L"\u4E66\u5199\uFF1AB \u753B\u7B14 \u00B7 E \u6A61\u76AE \u00B7 A \u6279\u6CE8 / C \u8349\u7A3F\r\n"
           L"Ctrl+Z/Y \u64A4\u9500/\u91CD\u505A \u00B7 [ ] \u7B14\u5BBD \u00B7 1-6 \u989C\u8272 \u00B7 Esc \u56DE\u7A7F\u900F";
 }
 
@@ -90,7 +90,9 @@ static void tray_add_shortcut_menu(HMENU menu) {
     AppendMenuW(help, MF_STRING | MF_GRAYED, 0u, L"\u4E66\u5199 / \u7A7F\u900F\tAlt+Z / Ctrl+Alt+D");
     AppendMenuW(help, MF_STRING | MF_GRAYED, 0u, L"\u6A61\u76AE\tCtrl+Shift+E / Ctrl+Alt+E");
     AppendMenuW(help, MF_STRING | MF_GRAYED, 0u, L"\u753B\u7B14 / \u6A61\u76AE\tB / E");
-    AppendMenuW(help, MF_STRING | MF_GRAYED, 0u, L"\u6E05\u7A7A\u5F53\u524D\u9875\tC");
+    AppendMenuW(help, MF_STRING | MF_GRAYED, 0u, L"透明批注清空\tA");
+    AppendMenuW(help, MF_STRING | MF_GRAYED, 0u, L"草稿纸显示 / 收起\tAlt+X");
+    AppendMenuW(help, MF_STRING | MF_GRAYED, 0u, L"清空草稿并复位\tC");
     AppendMenuW(help, MF_STRING | MF_GRAYED, 0u, L"\u64A4\u9500 / \u91CD\u505A\tCtrl+Z / Ctrl+Y");
     AppendMenuW(help, MF_STRING | MF_GRAYED, 0u, L"\u7B14\u5BBD\u8C03\u7EC6 / \u8C03\u7C97\t[ / ]");
     AppendMenuW(help, MF_STRING | MF_GRAYED, 0u, L"\u989C\u8272 1-6\t1 \u2026 6");

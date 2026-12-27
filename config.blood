@@ -67,6 +67,16 @@ pub const ERASER_RADIUS: f32 = 14.0
 /// Toggle uses `Alt+Z` with `Ctrl+Alt+D` as a fallback; eraser keeps `Ctrl+Shift+E` and
 /// `Ctrl+Alt+E`. Each combo registers independently, so one being owned by another app (Edge
 /// owns `Ctrl+Shift+D` for "bookmark all tabs") only disables that combo.
+pub const PAPER_WIDTH_RATIO: f32 = 0.45
+pub const PAPER_HEIGHT_RATIO: f32 = 0.75
+pub const PAPER_GRID: f32 = 32.0
+pub const PAPER_GRIP: f32 = 24.0
+pub const PAPER_MIN_W: f32 = 280.0
+pub const PAPER_MIN_H: f32 = 220.0
+pub const PAPER_INK_BUDGET: u64 = (FRAME_INK_SEGMENTS - 128u64) / 2u64
+pub const HOTKEY_PAPER: u32 = 7u32
+pub const VK_X: u64 = 0x58u64
+pub const VK_A: u64 = 0x41u64
 pub const HOTKEY_TOGGLE: u32 = 1u32
 pub const HOTKEY_ERASER: u32 = 3u32
 pub const HOTKEY_TOGGLE_ALT: u32 = 5u32

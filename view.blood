@@ -14,7 +14,7 @@ priv fn panel_range(panel: HudPanel) -> (u64, u64) {
 
 pub fn hud_bounds(width: f32, panel: HudPanel) -> (f32, f32, f32, f32) {
     let (i, end) = panel_range(panel)
-    let capsule_w = HUD_PAD_X * 2.0 + HUD_BRUSH_W + HUD_GAP + HUD_BTN_W
+    let capsule_w = HUD_PAD_X * 2.0 + HUD_BRUSH_W + (HUD_GAP + HUD_BTN_W) * 2.0
     while i < end {
         capsule_w += hud_slot_width(i) + HUD_GAP
         i += 1u64
@@ -100,7 +100,7 @@ priv fn hud_slot_label(slot: u64) -> str {
         12u64 => "White [6]"
         14u64 => "Undo [Ctrl+Z]"
         15u64 => "Redo [Ctrl+Y]"
-        16u64 => "Clear [C]"
+        16u64 => "清空批注 [A]"
         18u64 => "Pass-through [Alt+Z]"
         _ => ""
     }
@@ -155,13 +155,50 @@ priv fn hud_slot_under(hovered: ui.Id, hud_id: ui.Id) -> u64 {
     HUD_SLOT_COUNT
 }
 
+priv fn grid_start(pan: f32) -> f32 {
+    let offset = pan - (pan / PAPER_GRID).to_i32().to_f32() * PAPER_GRID
+    if offset < 0.0 { offset + PAPER_GRID } else { offset }
+}
+
+priv fn paper_view(mut v: ui.View<Msg>, p: Paper) {
+    let pos = v.style(ui.Style { pad: ui.Insets { left: p.x, top: p.y, right: 0.0, bottom: 0.0 } })
+    let sheet = v.style(ui.Style { bg: .Some(paper_bg()), clip_children: true })
+    v.col("paper-pos", ui.Box { w: .Fixed(p.x + p.w), h: .Fixed(p.y + p.h), style: pos }, |mut v| {
+        v.stack("sheet", ui.Box { w: .Fixed(p.w), h: .Fixed(p.h), style: sheet }, |mut v| {
+            v.canvas("grid", ui.Size { w: p.w, h: p.h }, |mut c, _| {
+                let x = grid_start(p.doc.pan_x())
+                while x < p.w {
+                    hud_line(mut c, x, 0.0, x, p.h, 1.0, paper_grid())
+                    x += PAPER_GRID
+                }
+                let y = grid_start(p.doc.pan_y())
+                while y < p.h {
+                    hud_line(mut c, 0.0, y, p.w, y, 1.0, paper_grid())
+                    y += PAPER_GRID
+                }
+                hud_line(mut c, p.w * 0.5 - 18.0, 12.0, p.w * 0.5 + 18.0, 12.0, 4.0, hud_icon_muted())
+                hud_line(mut c, p.w - 18.0, p.h - 6.0, p.w - 6.0, p.h - 18.0, 2.0, hud_icon_muted())
+            })
+            let pages = p.doc.plan_budget(PAPER_INK_BUDGET)
+            for i in 0..pages.len() {
+                let page = pages[i]
+                v.stack_at("paper-page", i, ui.Box { w: .Fixed(p.w), h: .Fixed(p.h) }, |mut v| {
+                    v.canvas("ink", ui.Size { w: p.w, h: p.h }, |mut c, _| {
+                        paint_page(p.doc, page, mut c)
+                    })
+                })
+            }
+        })
+    })
+}
+
 /// Top-level view: full-screen ink canvas, in-window shortcuts, and the top-right HUD capsule
 /// while drawing.
 pub fn draw(app: App, screen: ui.app.Size, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { w: .Fixed(screen.w), h: .Fixed(screen.h) }, |mut v| {
         // One stacked full-screen canvas per `InkPage`: a canvas holds at most 256 segments, so
         // the planner also accounts for the shared D3D12 frame limit.
-        let pages = app.doc.plan_pages()
+        let pages = if app.paper.visible { app.doc.plan_budget(PAPER_INK_BUDGET) } else { app.doc.plan_pages() }
         for i in 0..pages.len() {
             let page = pages[i]
             v.stack_at("ink-page", i, ui.Box { w: .Fixed(screen.w), h: .Fixed(screen.h) }, |mut v| {
@@ -170,6 +207,7 @@ pub fn draw(app: App, screen: ui.app.Size, mut v: ui.View<Msg>) {
                 })
             })
         }
+        if app.paper.visible { paper_view(mut v, app.paper) }
         // `on_input` attaches to the node just closed. Keep that node independent of the page
         // count so adding a page (including the first stroke) never invalidates the active grip.
         v.stack("ink-input", ui.Box { w: .Fixed(screen.w), h: .Fixed(screen.h) }, |_| {})
@@ -187,6 +225,7 @@ pub fn draw(app: App, screen: ui.app.Size, mut v: ui.View<Msg>) {
 /// combos and `shortcut.blood` for the drawing-mode ones). Hotkey mods are matched as empty
 /// because `WM_HOTKEY` carries only the id.
 priv fn bind_keys(mut v: ui.View<Msg>) {
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_PAPER }, ui.Mods {}, Msg.TogglePaper)
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_TOGGLE }, ui.Mods {}, Msg.ToggleMode)
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_TOGGLE_ALT }, ui.Mods {}, Msg.ToggleMode)
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_ERASER }, ui.Mods {}, Msg.Eraser)
@@ -194,7 +233,7 @@ priv fn bind_keys(mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_ESCAPE }, ui.Mods {}, Msg.ToggleMode)
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_PEN }, ui.Mods {}, Msg.Pen) // B
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_ERASER }, ui.Mods {}, Msg.Eraser) // E
-    v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_CLEAR }, ui.Mods {}, Msg.Clear) // C
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_CLEAR }, ui.Mods {}, Msg.Clear) // A: annotations, C: paper
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_UNDO }, ui.Mods {}, Msg.Undo) // Ctrl+Z
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_REDO }, ui.Mods {}, Msg.Redo) // Ctrl+Y
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_SIZE_SMALLER }, ui.Mods {}, Msg.SizeSmaller) // [
@@ -301,19 +340,19 @@ priv fn hud(mut v: ui.View<Msg>, app: App, screen: ui.app.Size) {
 
             } else if app.panel is .Actions {
                 // Undo / redo / clear: dimmed when there is nothing to act on.
-                let can_undo = app.doc.can_undo()
+                let can_undo = if app.paper.active { app.paper.doc.can_undo() } else { app.doc.can_undo() }
                 let undo_color = if can_undo { hud_icon() } else { hud_icon_muted() }
                 hud_button(mut v, hud_slot_key(HUD_SLOT_UNDO), HUD_BTN_W, regular_style, .Undo, false, hud_slot_label(HUD_SLOT_UNDO), |mut c| {
                     paint_icon_undo(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, undo_color)
                 })
-                let can_redo = app.doc.can_redo()
+                let can_redo = if app.paper.active { app.paper.doc.can_redo() } else { app.doc.can_redo() }
                 let redo_color = if can_redo { hud_icon() } else { hud_icon_muted() }
                 hud_button(mut v, hud_slot_key(HUD_SLOT_REDO), HUD_BTN_W, regular_style, .Redo, false, hud_slot_label(HUD_SLOT_REDO), |mut c| {
                     paint_icon_redo(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, redo_color)
                 })
-                let can_clear = app.doc.stroke_count() > 0u64
+                let can_clear = if app.paper.visible { app.paper.doc.stroke_count() > 0u64 || app.paper.doc.pan_x() != 0.0 || app.paper.doc.pan_y() != 0.0 } else { app.doc.stroke_count() > 0u64 }
                 let clear_color = if can_clear { hud_icon() } else { hud_icon_muted() }
-                hud_button(mut v, hud_slot_key(HUD_SLOT_CLEAR), HUD_BTN_W, regular_style, .Clear, false, hud_slot_label(HUD_SLOT_CLEAR), |mut c| {
+                hud_button(mut v, hud_slot_key(HUD_SLOT_CLEAR), HUD_BTN_W, regular_style, .Clear, false, if app.paper.visible { "清空草稿 [C]" } else { hud_slot_label(HUD_SLOT_CLEAR) }, |mut c| {
                     paint_icon_clear(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, clear_color)
                 })
 
@@ -338,6 +377,15 @@ priv fn hud(mut v: ui.View<Msg>, app: App, screen: ui.app.Size) {
                 hud_line(mut c, 32.0, 13.0, 36.0, 17.0, HUD_STROKE_WIDTH, hud_icon())
                 hud_line(mut c, 36.0, 17.0, 40.0, 13.0, HUD_STROKE_WIDTH, hud_icon())
             })
+            hud_button(mut v, "paper", HUD_BTN_W, if app.paper.visible { selected_style } else { regular_style }, .TogglePaper, app.paper.visible, "草稿纸 [Alt+X]", |mut c| {
+                for i in 0..3u64 {
+                    let off = (i.to_f32() - 1.0) * 8.0
+                    let x = HUD_BTN_W * 0.5
+                    let y = HUD_BTN_H * 0.5
+                    hud_line(mut c, x + off, y - 8.0, x + off, y + 8.0, 1.5, hud_icon())
+                    hud_line(mut c, x - 8.0, y + off, x + 8.0, y + off, 1.5, hud_icon())
+                }
+            })
             hud_button(mut v, "actions-menu", HUD_BTN_W, regular_style, .TogglePanel { panel: .Actions }, false, "更多操作", |mut c| {
                 hud_dot(mut c, 10.0, 15.0, 1.8, hud_icon())
                 hud_dot(mut c, 17.0, 15.0, 1.8, hud_icon())
@@ -357,7 +405,7 @@ priv fn hud(mut v: ui.View<Msg>, app: App, screen: ui.app.Size) {
     if !hovered.is_none() {
         let slot = hud_slot_under(hovered, hud_id)
         if slot < HUD_SLOT_COUNT {
-            let label = hud_slot_label(slot)
+            let label = if slot == HUD_SLOT_CLEAR && app.paper.visible { "清空草稿 [C]" } else { hud_slot_label(slot) }
             let font = ui.Font.sized(HUD_TIP_FONT_PT, ui.FACE_MEDIUM)
             let text_w = v.measure_text(label, font)
             let tip_w = text_w + HUD_TIP_PAD_X * 2.0

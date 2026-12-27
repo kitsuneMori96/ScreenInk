@@ -34,6 +34,8 @@ pub fn main() -> u8 {
         r.set_quit_policy(ui.app.QuitPolicy.Explicit)
         let screen = overlay_size(OverlayWin.metric(0i32), OverlayWin.metric(1i32), OverlayWin.metric(2i32))
         let app = App.new()
+        app.paper = Paper.new(screen.w, screen.h)
+        let registered_paper = false
         let opened = false
         let clean = true
         let hot_mask: u32 = HOTKEY_MASK_NONE
@@ -84,7 +86,8 @@ pub fn main() -> u8 {
             }
             if new_host {
                 if app.interactive {
-                    sc_mask = register_drawing_shortcuts(h, SHORTCUT_MASK_NONE)
+                    registered_paper = app.paper.visible
+                    sc_mask = register_drawing_shortcuts(h, SHORTCUT_MASK_NONE, app.paper.visible)
                 } else {
                     clear_drawing_shortcuts()
                     sc_mask = SHORTCUT_MASK_NONE
@@ -109,7 +112,8 @@ pub fn main() -> u8 {
                 }
                 apply_overlay_mode(h, app.interactive)
                 if app.interactive {
-                    sc_mask = register_drawing_shortcuts(h, SHORTCUT_MASK_NONE)
+                    registered_paper = app.paper.visible
+                    sc_mask = register_drawing_shortcuts(h, SHORTCUT_MASK_NONE, app.paper.visible)
                 } else {
                     clear_drawing_shortcuts()
                     sc_mask = SHORTCUT_MASK_NONE
@@ -120,6 +124,12 @@ pub fn main() -> u8 {
                 app.applied = app.interactive
                 r.invalidate(Win {})
             }
+            if app.interactive && app.applied && registered_paper != app.paper.visible {
+                clear_drawing_shortcuts()
+                sc_mask = register_drawing_shortcuts(h, SHORTCUT_MASK_NONE, app.paper.visible)
+                r.invalidate(Win {})
+            }
+            registered_paper = app.paper.visible
             // Registration can fail transiently (for example a previous ScreenInk instance still
             // sitting in its exit balloon or another app owning a combo). Retry only the missing
             // bits about once a second so a later release is picked up without disturbing the
@@ -134,7 +144,7 @@ pub fn main() -> u8 {
                     if now != 0u64 && due {
                         hot_mask = register_hotkeys(h, hot_mask)
                         if app.interactive {
-                            sc_mask = register_drawing_shortcuts(h, sc_mask)
+                            sc_mask = register_drawing_shortcuts(h, sc_mask, app.paper.visible)
                         }
                         last_hot_retry = now
                     }
