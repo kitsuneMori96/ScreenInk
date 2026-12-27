@@ -41,7 +41,7 @@ pwsh -NoProfile -File scripts/build.ps1 -Task build -Dev   # -O0 且保留 dbg �
 ### 分层与依赖方向
 
 1. `config.blood`、`palette.blood`、`ink.blood`：纯数据与规则。`ink.blood` 不接触窗口宿主、输入事件或画布；`palette.blood` 只做 id → `ui.Color`。
-2. `render.blood`、`input.blood`、`overlay.blood`、`shortcut.blood`、`pen.blood`、`tray.blood`、`view.blood`、`win/*.c`：适配层。只做格式转换与平台调用，不写领域规则。`pen.blood` 是 Win32 笔输入 FFI 边界，`win/pen_win.c` 只负责子类化生命周期、`WM_POINTER` 到无损事件队列的转换、HUD 转发与零压力接触状态机；`tray.blood` + `win/tray_win.c` 只负责托盘图标、气泡、菜单与命令队列；`shortcut.blood` + `win/shortcut_win.c` 只负责书写模式快捷键热键的注册与释放；`overlay.blood` + `win/overlay_win.c` 只负责覆盖层窗口规格与运行期点击穿透样式；笔宽曲线等规则留在 `ink.blood`。
+2. `render.blood`、`input.blood`、`overlay.blood`、`shortcut.blood`、`pen.blood`、`tray.blood`、`view.blood`、`win/*.c`：适配层。只做格式转换与平台调用，不写领域规则。`pen.blood` 是 Win32 笔输入 FFI 边界，`win/pen_win.c` 只负责子类化生命周期、`WM_POINTER` 到无损事件队列的转换、HUD 转发与零压力接触状态机；`tray.blood` + `win/tray_win.c` 只负责托盘图标、提示、菜单与命令队列；`shortcut.blood` + `win/shortcut_win.c` 只负责书写模式快捷键热键的注册与释放；`overlay.blood` + `win/overlay_win.c` 只负责覆盖层窗口规格与运行期点击穿透样式；笔宽曲线等规则留在 `ink.blood`。
 3. `app.blood`：`Msg`、`App` 和唯一的纯状态迁移函数 `App.handle`。
 4. `main.blood`：组合根与 `ui.app.Runner` 主循环，不承载业务规则。
 

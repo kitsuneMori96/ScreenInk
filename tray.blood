@@ -2,12 +2,15 @@ namespace screenink
 
 // Platform adapter: Win32 notification-area (system tray) icon via `win/tray_win.c`. The tray
 // gives visible feedback that ScreenInk is running (tooltip reflects writing/pass-through mode),
-// exposes a menu to toggle writing mode or exit, and removes itself with an exit balloon when the
+// exposes a menu to toggle writing mode or exit, and removes itself with a short OSD when the
 // process ends. Events are drained by `main.blood` and translated into `Msg`/quit requests.
 
 extern service TrayWin {
-    fn attach(host: u64, interactive: i32) -> i32 = "screenink_tray_attach"
-    fn detach() = "screenink_tray_detach"
+    fn start() = "screenink_tray_start"
+    fn handoff(host: u64) = "screenink_tray_handoff"
+    fn attach(interactive: i32, key: i32) = "screenink_tray_attach"
+    fn detach(failed: i32) = "screenink_tray_detach"
+    fn join() = "screenink_tray_join"
     fn set_state(interactive: i32) = "screenink_tray_set_state"
     fn poll_event() -> i32 = "screenink_tray_poll_event"
 }
@@ -17,18 +20,11 @@ pub const TRAY_EVENT_NONE: i32 = 0i32
 pub const TRAY_EVENT_TOGGLE: i32 = 1i32
 pub const TRAY_EVENT_QUIT: i32 = 2i32
 
-/// Creates/updates the notification-area icon for the process behind `host` (the opaque token
-/// from `Runner.window_handle`) with the current mode reflected in its tooltip. Failure is
-/// non-fatal: the overlay, hotkeys and toolbar keep working without a tray icon.
-pub fn attach_tray(host: u64, interactive: bool) needs { TrayWin } {
+/// Publish readiness only after input and overlay setup.
+pub fn attach_tray(interactive: bool, mask: u32) needs { TrayWin } {
+    let key = (mask & HOTKEY_MASK_TOGGLE) != 0u32
     let flag = if interactive { 1i32 } else { 0i32 }
-    let _ = TrayWin.attach(host, flag)
-}
-
-/// Shows the exit balloon and removes the icon/hidden window. Safe to call even if `attach_tray`
-/// failed or was never called.
-pub fn detach_tray() needs { TrayWin } {
-    TrayWin.detach()
+    TrayWin.attach(flag, if key { 1i32 } else { 0i32 })
 }
 
 /// Updates the tray tooltip when the overlay switches between writing and pass-through modes.

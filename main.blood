@@ -24,9 +24,12 @@ priv fn sync_pen_hud_hit(interactive: bool) needs { PenWin } {
 /// Process entry point. Returns 0 on a normal close, 2 if the overlay could not be opened.
 pub fn main() -> u8 {
     provide { ui.WindowHost, PenWin, IconWin, TrayWin, PageWin, ShortcutWin, OverlayWin } {
+        TrayWin.start()
+        defer TrayWin.join()
+        let failed = 0i32
         let r = ui.app.Runner.open<Win, Msg>()
         defer r.close()
-        defer detach_tray()
+        defer TrayWin.detach(failed)
         defer detach_pen()
         r.set_quit_policy(ui.app.QuitPolicy.Explicit)
         let app = App.new()
@@ -36,9 +39,7 @@ pub fn main() -> u8 {
         let sc_mask: u32 = SHORTCUT_MASK_NONE
         let last_hot_retry: u64 = 0u64
         defer { if !clean { r.abort_turn() } }
-        // Release global and drawing-mode hotkeys before `detach_tray` (which keeps the process
-        // alive ~1.8s to show the exit balloon) so an immediately relaunched instance can claim
-        // `Alt+Z` without waiting for this process to fully exit.
+        // Release hotkeys before showing the exit OSD and closing the renderer.
         defer {
             if app.hot_handle != 0u64 {
                 clear_drawing_shortcuts()
@@ -59,6 +60,12 @@ pub fn main() -> u8 {
             // tray icon to the newly opened HWND. The window is never rebuilt afterwards, so this
             // runs once.
             let h = r.window_handle(Win {})
+            let new_host = h != 0u64 && h != app.hot_handle
+            if new_host {
+                TrayWin.handoff(h)
+                hot_mask = register_hotkeys(h, HOTKEY_MASK_NONE)
+                app.hot_handle = h
+            }
             // Drain tray commands before applying mode changes so a tray click/menu toggle (or a
             // quit) is handled in the same outer turn.
             let tray_quit = false
@@ -76,8 +83,7 @@ pub fn main() -> u8 {
                 clean = true
                 break
             }
-            if h != 0u64 && h != app.hot_handle {
-                hot_mask = register_hotkeys(h, HOTKEY_MASK_NONE)
+            if new_host {
                 if app.interactive {
                     sc_mask = register_drawing_shortcuts(h, SHORTCUT_MASK_NONE)
                 } else {
@@ -89,17 +95,19 @@ pub fn main() -> u8 {
                 attach_pen(h)
                 sync_pen_hud_hit(app.interactive)
                 attach_icon(h)
-                attach_tray(h, app.interactive)
                 let id = current_page_id(h)
                 if id != 0u64 {
                     app.handle(.Context { id })
                 }
-                app.hot_handle = h
                 app.applied = app.interactive
             } else if h != 0u64 && app.applied != app.interactive {
                 // Mode switches mutate the live overlay in place: toggle click-through on the
                 // existing HWND and swap the drawing-only shortcut registrations. No window
                 // rebuild means the DComposition/D3D12 surface stays alive.
+                if app.interactive {
+                    let id = current_page_id(h)
+                    if id != 0u64 { app.handle(.Context { id }) }
+                }
                 apply_overlay_mode(h, app.interactive)
                 if app.interactive {
                     sc_mask = register_drawing_shortcuts(h, SHORTCUT_MASK_NONE)
@@ -153,11 +161,13 @@ pub fn main() -> u8 {
 
             if !opened {
                 if !r.is_open(Win {}) {
+                    failed = 1i32
                     clean = true
                     return 2u8
                 }
                 opened = true
             }
+            if new_host { attach_tray(app.interactive, hot_mask) }
 
             let pump = r.begin_pre_shell()
             loop {

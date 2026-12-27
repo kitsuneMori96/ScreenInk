@@ -4,13 +4,12 @@
 // icon the user has no visible sign that ScreenInk is running or that it exited. This shim owns
 // a small hidden top-level window that:
 //
-//   * adds a notification-area icon with a state-aware tooltip and a startup balloon;
+//   * adds a notification-area icon before the renderer starts;
 //   * toggles drawing/pass-through on left click (`WM_TRAY_CALLBACK`), and exposes a right-click
 //     menu with "writing mode (Alt+Z)" and "exit ScreenInk";
 //   * queues toggle/quit commands and calls `ui_win_post_wake` so the Blood main loop drains them
 //     on the next outer turn (menu commands are returned directly via `TPM_RETURNCMD`);
-//   * shows an exit balloon and removes the icon in `screenink_tray_detach` (holding the balloon
-//     briefly because Windows dismisses it when its icon is deleted), and re-adds the icon after
+//   * shows short nonactivating status hints, and re-adds the icon after
 //     an Explorer restart (`TaskbarCreated`).
 //
 // Keep this file limited to the tray lifecycle / menu / event queue; app state transitions stay
@@ -26,6 +25,7 @@
 #include <shellapi.h>
 #include <stdint.h>
 #include <string.h>
+#include "osd_win.h"
 
 // Defined by the `ui` package's Win32 shell (`win/shell_win.c`); wakes the runner poll loop.
 extern uint64_t ui_win_post_wake(uint64_t host);
@@ -39,9 +39,13 @@ extern uint64_t ui_win_post_wake(uint64_t host);
 #define TRAY_EVENT_TOGGLE 1
 #define TRAY_EVENT_QUIT 2
 #define TRAY_QUEUE_CAP 16u
-// Removing a notification icon also dismisses its balloon; keep the exit balloon on screen long
-// enough to be noticed before the icon is deleted during shutdown.
-#define TRAY_EXIT_BALLOON_MS 1800u
+#define TRAY_HANDOFF (WM_APP + 0x52u)
+#define TRAY_READY (WM_APP + 0x53u)
+#define TRAY_STATE (WM_APP + 0x54u)
+#define TRAY_STOP (WM_APP + 0x55u)
+static HANDLE thread, started;
+static SRWLOCK queue_lock = SRWLOCK_INIT;
+static bool ready, early_key, stopping;
 
 static const wchar_t TRAY_CLASS_NAME[] = L"ScreenInkTrayWindowClass";
 static const wchar_t TRAY_WINDOW_TITLE[] = L"ScreenInk Tray";
@@ -66,6 +70,7 @@ static uint32_t g_event_count;
 // Hover tooltip lists the full shortcut reference directly (multiline, CRLF) so users do not need
 // to open the menu; keep each string under the 127-character `szTip` limit.
 static const wchar_t *tray_tip_text(bool interactive) {
+    if (!ready) return L"ScreenInk · 正在准备书写…";
     return interactive
         ? L"ScreenInk \u00B7 \u4E66\u5199\u6A21\u5F0F\r\n"
           L"Alt+Z \u9000\u51FA\u4E66\u5199 \u00B7 Esc \u56DE\u7A7F\u900F \u00B7 Ctrl+Shift+E \u6A61\u76AE\r\n"
@@ -78,7 +83,7 @@ static const wchar_t *tray_tip_text(bool interactive) {
 }
 
 // Adds a `快捷键说明` submenu with read-only shortcut reference rows. Kept as a submenu so the
-// hints stay reachable even when Windows suppresses notification balloons.
+// hints stay reachable after the startup OSD disappears.
 static void tray_add_shortcut_menu(HMENU menu) {
     HMENU help = CreatePopupMenu();
     if (help == NULL) return;
@@ -111,12 +116,9 @@ static void tray_queue_clear(void) {
     g_event_count = 0u;
 }
 
-static void tray_wake(void) {
-    if (g_host != 0ULL) (void)ui_win_post_wake(g_host);
-}
-
 static void tray_enqueue(int32_t event) {
-    if (event == TRAY_EVENT_NONE) return;
+    if (stopping) return;
+    AcquireSRWLockExclusive(&queue_lock);
     if (g_event_count == TRAY_QUEUE_CAP) {
         g_event_head = (g_event_head + 1u) % TRAY_QUEUE_CAP;
         g_event_count--;
@@ -124,20 +126,8 @@ static void tray_enqueue(int32_t event) {
     g_events[g_event_tail] = event;
     g_event_tail = (g_event_tail + 1u) % TRAY_QUEUE_CAP;
     g_event_count++;
-}
-
-static bool tray_show_balloon(const wchar_t *title, const wchar_t *text, DWORD flags) {
-    if (!g_icon_added || g_hwnd == NULL) return false;
-    NOTIFYICONDATAW nid;
-    memset(&nid, 0, sizeof(nid));
-    nid.cbSize = sizeof(nid);
-    nid.hWnd = g_hwnd;
-    nid.uID = TRAY_UID;
-    nid.uFlags = NIF_INFO;
-    nid.dwInfoFlags = flags;
-    tray_copy_w(nid.szInfoTitle, ARRAYSIZE(nid.szInfoTitle), title);
-    tray_copy_w(nid.szInfo, ARRAYSIZE(nid.szInfo), text);
-    return Shell_NotifyIconW(NIM_MODIFY, &nid) != FALSE;
+    if (g_host) (void)ui_win_post_wake(g_host);
+    ReleaseSRWLockExclusive(&queue_lock);
 }
 
 static bool tray_add_icon(void) {
@@ -210,14 +200,13 @@ static void tray_show_menu(HWND hwnd) {
     g_menu_closed_ms = GetTickCount64();
     if (cmd == TRAY_MENU_TOGGLE) {
         tray_enqueue(TRAY_EVENT_TOGGLE);
-        tray_wake();
     } else if (cmd == TRAY_MENU_QUIT) {
         tray_enqueue(TRAY_EVENT_QUIT);
-        tray_wake();
     }
 }
 
 static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (stopping) return DefWindowProcW(hwnd, msg, wp, lp);
     if (g_taskbar_created != 0u && msg == g_taskbar_created) {
         // Explorer restarted: the old icon vanished with the old taskbar; add a fresh one.
         g_icon_added = false;
@@ -225,6 +214,38 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     switch (msg) {
+        case WM_CLOSE:
+            tray_enqueue(TRAY_EVENT_QUIT);
+            return 0;
+        case WM_HOTKEY:
+            if (wp == 1) tray_enqueue(TRAY_EVENT_TOGGLE);
+            return 0;
+        case TRAY_HANDOFF:
+            if (early_key) UnregisterHotKey(hwnd, 1);
+            early_key = false;
+            return 0;
+        case TRAY_READY:
+            ready = true;
+            g_interactive = wp != 0;
+            tray_update_tip();
+            if (!g_interactive) {
+                if (lp) osd_show(L"ScreenInk 已就绪    Alt+Z 开始书写", OSD_READY_MS, false);
+                else osd_show(g_icon_added ? L"Alt+Z 暂不可用，请点击托盘图标书写" : L"Alt+Z 暂不可用，托盘图标添加失败", OSD_CONFLICT_MS, false);
+            }
+            return 0;
+        case TRAY_STATE:
+            g_interactive = wp != 0;
+            if (g_interactive) osd_hide();
+            tray_update_tip();
+            return 0;
+        case TRAY_STOP:
+            stopping = true;
+            if (g_menu_open) EndMenu();
+            if (early_key) UnregisterHotKey(hwnd, 1);
+            tray_remove_icon();
+            if (wp) osd_show(L"ScreenInk 启动失败", OSD_FAILURE_MS, true);
+            else osd_show(L"ScreenInk 已退出", OSD_EXIT_MS, true);
+            return 0;
         case TRAY_CALLBACK_MESSAGE: {
             UINT ev = (UINT)LOWORD(lp);
             if (ev == WM_LBUTTONUP) {
@@ -232,7 +253,6 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     g_ignore_next_left_up = false;
                 } else {
                     tray_enqueue(TRAY_EVENT_TOGGLE);
-                    tray_wake();
                 }
             } else if (ev == WM_LBUTTONDBLCLK) {
                 // A double click produces UP -> DBLCLK -> UP; the first UP already toggled.
@@ -253,9 +273,7 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
 }
 
-int32_t screenink_tray_attach(uint64_t host, int32_t interactive) {
-    g_host = host;
-    g_interactive = interactive != 0;
+static int32_t tray_create(void) {
     HINSTANCE inst = GetModuleHandleW(NULL);
     if (!g_class_registered) {
         WNDCLASSEXW wc;
@@ -288,6 +306,7 @@ int32_t screenink_tray_attach(uint64_t host, int32_t interactive) {
             NULL
         );
         if (g_hwnd == NULL) return 0;
+        early_key = RegisterHotKey(g_hwnd, 1, MOD_ALT | MOD_NOREPEAT, 'Z') != FALSE;
     }
     if (g_taskbar_created == 0u) {
         g_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
@@ -309,28 +328,21 @@ int32_t screenink_tray_attach(uint64_t host, int32_t interactive) {
         return 1;
     }
     g_icon_added = tray_add_icon();
-    if (!g_icon_added) return 0;
-    // One-time startup feedback: the overlay is invisible in pass-through mode, so a balloon
-    // tells the user ScreenInk is in the tray and how to start writing / exit.
-    (void)tray_show_balloon(
-        L"ScreenInk",
-        L"ScreenInk \u5DF2\u5728\u6258\u76D8\u8FD0\u884C\uFF1A\u6309 Alt+Z \u6216\u70B9\u51FB"
-        L"\u6258\u76D8\u56FE\u6807\u5F00\u59CB\u4E66\u5199\uFF1B\u4E66\u5199\u6A21\u5F0F\u53EF\u7528"
-        L"B/E/C\u3001Ctrl+Z/Y\u3001[ ]\u30011-6\u3001Esc\uFF1B\u53F3\u952E\u6258\u76D8"
-        L"\u67E5\u770B\u5168\u90E8\u5FEB\u6377\u952E\u4E0E\u9000\u51FA\u3002",
-        NIIF_INFO
-    );
     return 1;
 }
 
-void screenink_tray_detach(void) {
-    if (g_icon_added) {
-        // Explicit exit feedback before the tray icon disappears. NIM_DELETE dismisses the
-        // balloon, so hold it briefly before removing the icon.
-        if (tray_show_balloon(L"ScreenInk", L"ScreenInk \u5DF2\u9000\u51FA", NIIF_INFO)) {
-            Sleep(TRAY_EXIT_BALLOON_MS);
-        }
+static DWORD WINAPI tray_thread(void *unused) {
+    (void)unused;
+    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    int ok = tray_create();
+    SetEvent(started);
+    if (!ok) return 1;
+    MSG msg;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
     }
+    osd_hide();
     tray_remove_icon();
     if (g_icon != NULL) {
         if (g_icon_owned) (void)DestroyIcon(g_icon);
@@ -341,25 +353,61 @@ void screenink_tray_detach(void) {
         (void)DestroyWindow(g_hwnd);
         g_hwnd = NULL;
     }
-    g_host = 0ULL;
     g_interactive = false;
     g_ignore_next_left_up = false;
     g_menu_open = false;
     g_menu_closed_ms = 0u;
     tray_queue_clear();
+    return 0;
+}
+
+void screenink_tray_start(void) {
+    started = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (started) thread = CreateThread(NULL, 0, tray_thread, NULL, 0, NULL);
+}
+
+void screenink_tray_handoff(uint64_t host) {
+    if (!thread) return;
+    WaitForSingleObject(started, INFINITE);
+    if (g_hwnd) SendMessageW(g_hwnd, TRAY_HANDOFF, 0, 0);
+    AcquireSRWLockExclusive(&queue_lock);
+    g_host = host;
+    ReleaseSRWLockExclusive(&queue_lock);
+}
+
+void screenink_tray_attach(int32_t interactive, int32_t key) {
+    if (g_hwnd) PostMessageW(g_hwnd, TRAY_READY, interactive, key);
+}
+
+void screenink_tray_detach(int32_t failed) {
+    if (!thread) return;
+    WaitForSingleObject(started, INFINITE);
+    AcquireSRWLockExclusive(&queue_lock);
+    g_host = 0;
+    ReleaseSRWLockExclusive(&queue_lock);
+    if (g_hwnd) SendMessageW(g_hwnd, TRAY_STOP, failed, 0);
+}
+
+void screenink_tray_join(void) {
+    if (thread) {
+        WaitForSingleObject(thread, INFINITE);
+        CloseHandle(thread);
+    }
+    if (started) CloseHandle(started);
 }
 
 void screenink_tray_set_state(int32_t interactive) {
-    bool next = interactive != 0;
-    if (g_interactive == next) return;
-    g_interactive = next;
-    tray_update_tip();
+    if (g_hwnd) PostMessageW(g_hwnd, TRAY_STATE, interactive, 0);
 }
 
 int32_t screenink_tray_poll_event(void) {
-    if (g_event_count == 0u) return TRAY_EVENT_NONE;
-    int32_t event = g_events[g_event_head];
-    g_event_head = (g_event_head + 1u) % TRAY_QUEUE_CAP;
-    g_event_count--;
+    AcquireSRWLockExclusive(&queue_lock);
+    int32_t event = TRAY_EVENT_NONE;
+    if (g_event_count) {
+        event = g_events[g_event_head];
+        g_event_head = (g_event_head + 1u) % TRAY_QUEUE_CAP;
+        g_event_count--;
+    }
+    ReleaseSRWLockExclusive(&queue_lock);
     return event;
 }
