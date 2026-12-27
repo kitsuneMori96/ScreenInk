@@ -202,3 +202,9 @@ HUD 按钮（鼠标或笔点按转发）───────────┤    
 ### Surface Go 构建兼容性
 
 MSI 上 Blood 0.0.22 默认生成的程序包含 AVX 指令，Surface Go 4415Y 上在创建托盘前以 `0xC000001D` 退出。`scripts/build.ps1` 默认指定 `BLOOD_CPU=generic`。回归验证需在无 AVX 的目标机交互桌面检查启动、Alt+Z、落墨、Esc 和正常退出；仅运行开发机单测无法覆盖这项兼容性。
+
+### Surface Go 启动瓶颈与并行 PSO
+
+2026-12-27 在临时诊断构建（不进入正式版）中用 QPC 标记测量 Surface Go 交互桌面启动链路：`main` 到托盘线程启动约 0.7ms、托盘窗口创建完成约 13ms、托盘图标添加完成约 69ms；GPU 设备/队列/root signature 约 103ms；**六个 PSO 同步创建合计约 1463ms**（quad 392、vibrancy 84、tri 127、glyph 129、stroke 636、image 95ms），占覆盖层初始化约 88%；交换链/DComp 约 87ms，挂接与首次绘制约 11ms，OSD 创建显示约 25ms。外部启动到就绪提示约 1946ms，到托盘窗口约 253ms；5 秒空白待命 CPU 0.0ms、工作集约 70MiB。落墨路径内部很快（On→首帧 P50 0.316ms、P95 1.156ms；Draw 主体 P50 0.171ms；Present P50 0.301ms），40 次外部像素检测 P50 18.51ms / P95 20.01ms / max 36.99ms，外部延迟主要来自桌面合成与显示提交。
+
+Blood 0.0.22 的 `ui/win/d3d12_win.c` 在 `shared_create_pipelines` 中串行创建上述 6 个 PSO。自有最小快照仓库 `kitsuneMori96/blood-ui-min`（`package.blood` 的 `ui` / `ui.app` Git 源，commit `272a0e4`；内容为 Blood v0.0.22 的 `pkg/ui` + `pkg/abi`）把六个创建任务分到六个线程并发调用 `make_pso`，全部完成后沿用原有非空校验。D3D12 device 的 pipeline state 创建接口为 free-threaded，各线程只写各自输出槽位。因为 Blood 上游不接受外部 PR，补丁保留在自有仓库；升级 `ui` 时需重新应用并回归。实测内部 PSO 阶段约 1463ms → 815ms，外部启动到就绪提示约 1946ms → 1114/1162ms（两次），落墨 P50 18.69–18.88ms、P95 20.39ms（其中一次出现 2 个约 37–39ms 尾部离群值），5 秒待命 CPU 0.0ms、工作集 72MiB，Alt+Z 进入 4–6ms、Esc 2–13ms、退出码 0。

@@ -2,6 +2,8 @@
 
 `scripts/build.ps1` 默认使用 `BLOOD_CPU=generic`，生成的 x64 程序可在没有 AVX 的 Surface Go（Pentium 4415Y）上运行。显式设置 `BLOOD_CPU` 会覆盖此默认值。
 
+依赖的 `ui`/`ui.app` 来自自有最小快照仓库 `kitsuneMori96/blood-ui-min`（Blood v0.0.22 的 `pkg/ui` + `pkg/abi`，仅增加 Windows 六个 PSO 并行创建的本地补丁）；Surface Go 上启动到就绪提示由约 1.95 秒降至 1.11–1.16 秒。Blood 上游不接受外部 PR，升级 `ui` 时需重新评估并移植此补丁。
+
 穿透待命时，所有页面都没有笔迹就暂停页面轮询。只要有一页留有笔迹，切回该页仍会自动显示批注。
 
 <img src="assets/screenink-256.png" width="112" alt="ScreenInk 图标">

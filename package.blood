@@ -5,8 +5,11 @@ Package {
     toolchain: "0.0.22"
     entry: "screenink.main"
     deps: [
-        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
-        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        // `blood-ui-min` is a minimal v0.0.22 snapshot of `pkg/ui` + `pkg/abi` with one local patch:
+        // `ui/win/d3d12_win.c` creates the six Windows PSOs concurrently instead of serially.
+        // Blood upstream does not accept external PRs; revisit this Git source when upgrading `ui`.
+        Dep { name: "ui", source: .Git { url: "https://github.com/kitsuneMori96/blood-ui-min.git", rev: "272a0e40d88bc3ae3b7064756255009c35cf15da", path: "pkg/ui" }, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Git { url: "https://github.com/kitsuneMori96/blood-ui-min.git", rev: "272a0e40d88bc3ae3b7064756255009c35cf15da", path: "pkg/ui/app" }, allow_ffi: true }
     ]
     // Win32 shims: `win/pen_win.c` translates WM_POINTER pen input into a structured event queue
     // (see pen.blood); `win/icon_win.c` attaches the application icon resource (ID 101) to the
