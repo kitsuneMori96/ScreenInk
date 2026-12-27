@@ -19,6 +19,7 @@ pub struct PenMods {
 @derive(Copy, Eq, Show)
 pub enum Msg {
     ToggleMode
+    TogglePanel { panel: HudPanel }
     Clear
     Undo
     Redo
@@ -46,9 +47,13 @@ priv struct SavedPage {
     page: PageInk
 }
 
+@derive(Copy, Eq, Show)
+pub enum HudPanel { Closed, Brush, Actions }
+
 /// Application state: the active page's ink document, remembered inactive pages, and overlay
 /// bookkeeping used by the main loop.
 pub struct App {
+    pub panel: HudPanel = .Closed
     pub doc: InkDoc
     /// Desired mode: true = drawing (overlay captures input), false = pass-through.
     pub interactive: bool = false
@@ -82,7 +87,13 @@ pub fn App.needs_page_watch(a: App) -> bool {
 /// shortcut registrations) are derived from the resulting state by the main loop.
 pub fn App.handle(mut a: App, move msg: Msg) {
     match move msg {
+        .TogglePanel { panel } => {
+            if a.interactive {
+                a.panel = if a.panel == panel { .Closed } else { panel }
+            }
+        }
         .ToggleMode => {
+            a.panel = .Closed
             a.interactive = !a.interactive
             a.doc.pointer_up()
         }
@@ -102,6 +113,7 @@ pub fn App.handle(mut a: App, move msg: Msg) {
             a.doc.set_size(next)
         }
         .Down { x, y, t, pressure, pen } => {
+            a.panel = .Closed
             a.doc.set_pen_eraser(pen.eraser)
             if pen.pan {
                 a.doc.pan_begin(x, y)

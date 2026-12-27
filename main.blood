@@ -12,9 +12,9 @@ namespace screenink
 
 /// Publishes the HUD hit rectangle to the pen shim while drawing; disables toolbar forwarding in
 /// pass-through mode.
-priv fn sync_pen_hud_hit(interactive: bool) needs { PenWin } {
+priv fn sync_pen_hud_hit(width: f32, interactive: bool, panel: HudPanel) needs { PenWin } {
     if interactive {
-        let (x0, y0, x1, y1) = hud_bounds()
+        let (x0, y0, x1, y1) = hud_bounds(width, panel)
         set_pen_hud_rect(x0, y0, x1, y1)
     } else {
         set_pen_hud_rect(0.0, 0.0, 0.0, 0.0)
@@ -32,6 +32,7 @@ pub fn main() -> u8 {
         defer TrayWin.detach(failed)
         defer detach_pen()
         r.set_quit_policy(ui.app.QuitPolicy.Explicit)
+        let screen = overlay_size(OverlayWin.metric(0i32), OverlayWin.metric(1i32), OverlayWin.metric(2i32))
         let app = App.new()
         let opened = false
         let clean = true
@@ -51,7 +52,7 @@ pub fn main() -> u8 {
             clean = false
 
             r.sh.clear()
-            r.sh.window_with(Win {}, WINDOW_TITLE, overlay_spec())
+            r.sh.window_with(Win {}, WINDOW_TITLE, overlay_spec(screen))
             r.reconcile_windows()
 
             // The first turn attaches global hotkeys, the pen pressure subclass, the icon and the
@@ -91,7 +92,7 @@ pub fn main() -> u8 {
                 last_hot_retry = r.now_ns()
                 apply_overlay_mode(h, app.interactive)
                 attach_pen(h)
-                sync_pen_hud_hit(app.interactive)
+                sync_pen_hud_hit(screen.w, app.interactive, app.panel)
                 attach_icon(h)
                 let id = current_page_id(h)
                 if id != 0u64 {
@@ -114,7 +115,7 @@ pub fn main() -> u8 {
                     sc_mask = SHORTCUT_MASK_NONE
                 }
                 last_hot_retry = r.now_ns()
-                sync_pen_hud_hit(app.interactive)
+                sync_pen_hud_hit(screen.w, app.interactive, app.panel)
                 sync_tray_state(app.interactive)
                 app.applied = app.interactive
                 r.invalidate(Win {})
@@ -148,7 +149,11 @@ pub fn main() -> u8 {
                 let pi: u32 = 0u32
                 while pi < pen_n {
                     match pen_event_msg(pi) {
-                        .Some(m) => app.handle(m),
+                        .Some(m) => {
+                            let previous_panel = app.panel
+                            app.handle(m)
+                            if previous_panel != app.panel { sync_pen_hud_hit(screen.w, app.interactive, app.panel) }
+                        }
                         .None => {}
                     }
                     pi += 1u32
@@ -194,7 +199,7 @@ pub fn main() -> u8 {
                         let leased = r.take_slot(slot)
                         if move leased is .Some(lw) {
                             defer r.restore_slot(slot, move lw)
-                            draw(app, mut lw.session.scene.draft)
+                            draw(app, screen, mut lw.session.scene.draft)
                         }
                         pump = r.after_draw()
                     }
@@ -207,7 +212,9 @@ pub fn main() -> u8 {
                                 app.handle(.Context { id })
                             }
                         } else {
+                            let previous_panel = app.panel
                             app.handle(move msg)
+                            if previous_panel != app.panel { sync_pen_hud_hit(screen.w, app.interactive, app.panel) }
                         }
                         // Page switches only change what the view paints, so redraw the
                         // overlay in place instead of rebuilding the window.

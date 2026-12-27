@@ -5,17 +5,23 @@ namespace screenink
 // Win32 hotkey details.
 
 extern service OverlayWin {
+    fn metric(axis: i32) -> f32 = "screenink_overlay_primary_metric"
     fn set_click_through(host: u64, enabled: i32) -> i32 = "screenink_overlay_set_click_through"
+}
+
+pub fn overlay_size(width: f32, height: f32, dpi: f32) -> ui.app.Size {
+    let scale = dpi / 96.0
+    ui.app.Size.new(width / scale, height / scale - OVERLAY_BOTTOM_GAP)
 }
 
 /// Full-screen transparent HUD. The window always opens interactive (`ignores_mouse = false`):
 /// `ui`'s ignore flag is open-time and would also make `WM_NCHITTEST` permanently return
 /// `HTTRANSPARENT`. Pass-through is applied to the live HWND instead (see `apply_overlay_mode`),
 /// so switching modes never destroys the DComposition/D3D12 surface or changes the HWND.
-pub fn overlay_spec() -> ui.app.WindowSpec {
+pub fn overlay_spec(screen: ui.app.Size) -> ui.app.WindowSpec {
     ui.app.WindowSpec {
         kind: .OverlayHud {
-            size: ui.app.Size.new(SCREEN_W, SCREEN_H),
+            size: screen,
             origin: .Some(ui.app.Point.new(0.0, 0.0)),
             ignores_mouse: false,
             visible: true

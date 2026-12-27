@@ -21,6 +21,14 @@
 // host token to the native HWND (same contract as `win/pen_win.c`).
 extern void *ui_win_hwnd_for_host(uint64_t host);
 
+// Query physical pixels before the UI shell initializes process DPI awareness.
+float screenink_overlay_primary_metric(int32_t axis) {
+    DPI_AWARENESS_CONTEXT old = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    float value = axis == 2 ? (float)GetDpiForSystem() : (float)GetSystemMetrics(axis == 0 ? SM_CXSCREEN : SM_CYSCREEN);
+    if (old) SetThreadDpiAwarenessContext(old);
+    return value;
+}
+
 // Enables (`enabled != 0`) or clears mouse click-through on the overlay window behind `host`.
 // Returns 1 on success, 0 when the host has no live window or Win32 rejects the style update.
 int32_t screenink_overlay_set_click_through(uint64_t host, int32_t enabled) {

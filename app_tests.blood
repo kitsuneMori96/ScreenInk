@@ -1,5 +1,19 @@
 namespace screenink
 
+test "panel switches and closes without swallowing the next stroke" {
+    let a = App.new()
+    a.handle(.ToggleMode)
+    a.handle(.TogglePanel { panel: .Brush })
+    a.handle(.TogglePanel { panel: .Actions })
+    assert a.panel is .Actions
+    a.handle(.Down { x: 1.0, y: 2.0, t: 0u64, pressure: .None, pen: no_pen() })
+    assert a.panel is .Closed
+    assert a.doc.stroke_count() == 1u64
+    a.handle(.TogglePanel { panel: .Brush })
+    a.handle(.ToggleMode)
+    assert a.panel is .Closed
+}
+
 // State-transition tests for `App.handle`. Every user-visible change flows through that one
 // function, so these tests pin the behaviour of shortcuts and toolbar buttons without opening
 // a window.

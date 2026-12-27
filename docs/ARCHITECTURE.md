@@ -2,7 +2,7 @@
 
 本文记录 ScreenInk 当前的分层、状态流转、平台事实与扩展点。改动涉及模块边界、状态归属或平台适配时，请同步更新这里。
 
-任务栏兼容性：在 1536×864 逻辑桌面上观察到覆盖层启动后 `Shell_TrayWnd` 丢失 `WS_EX_TOPMOST`，原任务栏区域命中浏览器。窗口显示后设置 `NonRudeHWND` 实测无效。现将窗口、画布和输入层共用的高度改为 863，从首次显示起避开整屏尺寸，不修改 Explorer 窗口样式。用户已实测任务栏保持正常。
+启动时通过 `OverlayWin.metric` 在感知 DPI 的线程上下文读取主屏物理尺寸和系统 DPI，按 96 DPI 换算逻辑尺寸，底部减去一个逻辑像素以避免 Explorer 全屏判定。窗口、画布、输入、工具栏与提示共用该尺寸。Surface Go 实测 1800×1200、150% 对应物理窗口 1800×1199。
 
 ## 目标与非目标
 
@@ -107,10 +107,10 @@ HUD 按钮（鼠标或笔点按转发）───────────┤    
 
 ## HUD 与视图（`view.blood`）
 
-- 书写模式时 `draw` 在 `ink-input` 之后声明 `hud`，保证 HUD 在输入层之上：`root` 内放一个全宽 `row("hud-row")`（`justify: .Center`、顶部留 `HUD_TOP`），内部是 `row("hud")` 胶囊（石墨底 `hud_bg()`、1px 边框、圆角 `HUD_RADIUS`、柔和阴影、`HUD_PAD_X/Y` 内边距、`HUD_GAP` 间距）。因为 `Stack` 子节点横向固定在 Start，居中靠这层全宽 row 完成。窄胶囊位于顶部居中，避开底部字幕/备注。
-- `hud_bounds()` 用与胶囊相同的布局常量（19 个子节点 → 18 个间距、`HUD_PAD_X/Y`）算出逻辑屏幕矩形并外扩 `HUD_HIT_MARGIN = 4.0`，供 `main.blood` 下发给笔垫片做 HUD 命中测试；`view_tests.blood` 固定该几何契约。
+- `hud-row` 右对齐。`App.panel` 在 Closed、Brush 和 Actions 间切换；两入口位置固定，附加按钮向左展开。落笔或切换模式收起，继续处理该次输入。
+- `panel_range` 选择当前显示的槽位区间，`hud_bounds` 叠加入口、间隔、内边距和命中余量；模式与面板变化时同步给笔输入垫片。
 - HUD 槽位建模：`HUD_SLOT_COUNT = 19`（0 画笔、1 橡皮、2 分隔、3–5 细/中/粗、6 分隔、7–12 六色、13 分隔、14 撤销、15 重做、16 清空、17 分隔、18 回穿透），每槽有固定宽度 `hud_slot_width`、稳定声明 key `hud_slot_key`（与 `hud` 里的按钮 key 一一对应）和提示/无障碍文案 `hud_slot_label`（`Pen [B]`、`Eraser [E / Ctrl+Alt+E]`、`Red [1]`、`Undo [Ctrl+Z]`、`Pass-through [Alt+Z]` 等）；`hud_slot_center_x` 镜像胶囊行布局算出槽位中心 x（供 tooltip 对齐），`view_tests.blood` 固定中心与边缘夹紧几何。
-- 悬停快捷键提示：`hud` 末尾用 `v.hovered()` 取当前悬停 id，按 `hud_id = scope_id().child("hud-row").child("hud")` 与各槽 `hud_id.child(key)` 匹配得出槽位；命中带标签槽位时在其下方 `hud_tip_y()` 绘制 tooltip 叠层（`show_hud_tip`：全屏 `col("hud-tip-layer")` + `row("hud-tip")`，`overlay: true, blocks_input: false`，`v.measure_text` 测宽，`hud_tip_x` 水平居中于控件并夹在 `HUD_TIP_MARGIN` 内；背景/边框/文字用 `hud_tip_bg/border/text()`，圆角/内边距/字号/间距见 `HUD_TIP_*`）。提示只作为 overlay 层绘制，不拦截点击、悬停或笔转发；`v.hovered()` 会自动标记依赖 hover，鼠标或笔在按钮间移动时提示随重绘切换/消失。
+- `hud_slot_center_x` 从当前面板首个槽位开始累加宽度，`hud_tip_x` 将悬停快捷键提示限制在主屏内。
 - 控件由 `hud_button` 统一生成：外层是带 `Style` 的固定尺寸 `col(key, box, ...)`，内部放 `canvas_static("paint", ...)` 自绘图标，`on_click(Msg)` 与 `describe(flags, label)` 挂在外层 col 上。原因：`ui` 0.0.22 不给 `Spacer` 节点（`canvas_static_styled` 用的就是它）绘制 `Style.bg`/`hover_bg`/`pressed_bg`，只有容器节点才画按钮表面，所以悬停/按下/选中底色必须由外层 col 承载；也不能把 `canvas_static_styled` 直接当按钮。图标/色点/圆点用 `ui.canvas.Ctx` 自绘：`hud_dot` 用近零长度圆头线段画圆点，`hud_ring` 用 `arc` 画选中圈，撤销/重做画圆弧 + 箭头。
 - 样式：`regular_style`（透明底、`hud_hover`/`hud_pressed`）、`selected_style`（`hud_accent_tint*`）、`divider_style`（`hud_divider()`）。工具（画笔/橡皮）与笔宽档位选中时图标/圆点为珊瑚红 `hud_accent()`；颜色圆点选中时外加珊瑚红圈，白色圆点额外加浅色细描边防与石墨底融在一起；撤销/重做/清空在无内容时用 `hud_icon_muted()` 置灰。全部尺寸与颜色在 `config.blood`（`HUD_*`、`HUD_TIP_*`）与 `palette.blood`（`hud_*`、`hud_tip_*`）集中定义。
 - 胶囊 `row("hud")` 关闭后在它上面挂 `v.on_input(|move _e| .Take)`：`View.on_input` 附着到“刚关闭的节点”，用 `defer v.end` 会挂到最后一个按钮 `act-pass` 上（错误目标），所以这里整组跑在独立作用域里显式结束并在作用域后调用。它吞掉胶囊间隙/内边距上的 `Down`/`Move`/`Up`，防止落到全屏画布 `on_input` 触发落墨，按钮自身的点击与悬停仍正常（`ui` 先从最内层按钮命中）。HUD 悬停/按下视觉反馈已实测有效。
