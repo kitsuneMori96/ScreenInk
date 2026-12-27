@@ -45,32 +45,65 @@ test "pause before lifting prevents glide" {
     assert !a.motion.running
 }
 
-test "A clears annotations and C clears only paper including its viewport" {
+test "resize clears stale hover eraser and allows pen on paper" {
+    let a = App.new()
+    a.paper = Paper.new(1200.0, 800.0)
+    a.handle(.ToggleMode)
+    a.handle(.Move { x: 20.0, y: 40.0, t: 0u64, pressure: .None, pen: eraser_pen() })
+    a.handle(.TogglePaper)
+    a.handle(.Down { x: 1180.0, y: 695.0, t: 1u64, pressure: .None, pen: no_pen() })
+    a.handle(.Move { x: 1100.0, y: 600.0, t: 2u64, pressure: .None, pen: no_pen() })
+    a.handle(.Up)
+    a.handle(.Pen)
+    assert a.doc.tool() == .Pen
+    add_dot(mut a, 800.0, 400.0)
+    assert a.paper.doc.stroke_count() == 1u64
+}
+
+test "all edges and corners resize without ink or opposite edge drift" {
+    let checked = 0u64
+    for i in 0..9u64 {
+        if i != 4u64 {
+            let a = App.new()
+            a.paper = Paper.new(1200.0, 800.0)
+            a.handle(.TogglePaper)
+            let col = i % 3u64
+            let row = i / 3u64
+            let x = if col == 0u64 { 646.0 } else if col == 1u64 { 800.0 } else { 1182.0 }
+            let y = if row == 0u64 { 102.0 } else if row == 1u64 { 400.0 } else { 698.0 }
+            a.handle(.Down { x, y, t: 0u64, pressure: .None, pen: no_pen() })
+            a.handle(.Move { x: x - 20.0, y: y - 20.0, t: 1u64, pressure: .None, pen: no_pen() })
+            a.handle(.Up)
+            assert a.paper.x == (if col == 0u64 { 624.0 } else { 644.0 })
+            assert a.paper.y == (if row == 0u64 { 80.0 } else { 100.0 })
+            assert a.paper.x + a.paper.w == (if col == 2u64 { 1164.0 } else { 1184.0 })
+            assert a.paper.y + a.paper.h == (if row == 2u64 { 680.0 } else { 700.0 })
+            assert a.paper.doc.stroke_count() == 0u64
+            checked += 1u64
+        }
+    }
+    assert checked == 8u64
+}
+
+test "A clears both layers even when hidden and undoes together" {
     let a = App.new()
     a.paper = Paper.new(1200.0, 800.0)
     a.handle(.TogglePaper)
-    assert a.interactive && clear_key(a.paper.visible) == VK_C
     add_dot(mut a, 800.0, 400.0)
-    a.handle(.Down { x: 800.0, y: 400.0, t: 0u64, pressure: .None, pen: pan_pen() })
-    a.handle(.Move { x: 800.0, y: 300.0, t: 1u64, pressure: .None, pen: pan_pen() })
-    a.handle(.Up)
     add_dot(mut a, 100.0, 100.0)
+    a.paper.doc.glide(0.0, -100.0)
     a.handle(.Clear)
-    assert a.doc.stroke_count() == 1u64 && a.paper.doc.stroke_count() == 0u64
+    assert a.doc.stroke_count() == 0u64 && a.paper.doc.stroke_count() == 0u64
     assert a.paper.doc.pan_y() == 0.0
     a.handle(.Undo)
-    assert a.paper.doc.stroke_count() == 1u64 && a.paper.doc.pan_y() == -100.0
+    assert a.doc.stroke_count() == 1u64 && a.paper.doc.stroke_count() == 1u64 && a.paper.doc.pan_y() == -100.0
     a.handle(.Redo)
-    assert a.paper.doc.pan_y() == 0.0 && a.paper.doc.stroke_count() == 0u64
-    a.handle(.TogglePaper)
-    assert !a.interactive
-    a.handle(.ToggleMode)
-    assert clear_key(a.paper.visible) == VK_A
-    a.handle(.Clear)
-    assert a.doc.stroke_count() == 0u64
-    a.handle(.TogglePaper)
+    assert a.paper.doc.stroke_count() == 0u64 && a.doc.stroke_count() == 0u64
     a.handle(.Undo)
-    assert a.paper.doc.stroke_count() == 1u64 && a.doc.stroke_count() == 0u64
+    a.handle(.TogglePaper)
+    a.handle(.ToggleMode)
+    a.handle(.Clear)
+    assert a.doc.stroke_count() == 0u64 && a.paper.doc.stroke_count() == 0u64
 }
 
 test "paper owns a crossing stroke and moving its grip preserves local ink" {

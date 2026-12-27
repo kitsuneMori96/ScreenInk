@@ -100,7 +100,7 @@ priv fn hud_slot_label(slot: u64) -> str {
         12u64 => "White [6]"
         14u64 => "Undo [Ctrl+Z]"
         15u64 => "Redo [Ctrl+Y]"
-        16u64 => "清空批注 [A]"
+        16u64 => "清空批注和草稿 [A]"
         18u64 => "Pass-through [Alt+Z]"
         _ => ""
     }
@@ -177,7 +177,15 @@ priv fn paper_view(mut v: ui.View<Msg>, p: Paper) {
                     y += PAPER_GRID
                 }
                 hud_line(mut c, p.w * 0.5 - 18.0, 12.0, p.w * 0.5 + 18.0, 12.0, 4.0, hud_icon_muted())
-                hud_line(mut c, p.w - 18.0, p.h - 6.0, p.w - 6.0, p.h - 18.0, 2.0, hud_icon_muted())
+                for i in 0..2u64 {
+                    let edge = if i == 0u64 { 4.0 } else { p.w - 4.0 }
+                    let tip = if i == 0u64 { 16.0 } else { p.w - 16.0 }
+                    hud_line(mut c, edge, 16.0, tip, 4.0, 2.0, hud_icon_muted())
+                    hud_line(mut c, edge, p.h - 16.0, tip, p.h - 4.0, 2.0, hud_icon_muted())
+                    hud_line(mut c, edge, p.h * 0.5 - 12.0, edge, p.h * 0.5 + 12.0, 2.0, hud_icon_muted())
+                    let bar = if i == 0u64 { 4.0 } else { p.h - 4.0 }
+                    hud_line(mut c, p.w * 0.5 - 12.0, bar, p.w * 0.5 + 12.0, bar, 2.0, hud_icon_muted())
+                }
             })
             let pages = p.doc.plan_budget(PAPER_INK_BUDGET)
             for i in 0..pages.len() {
@@ -233,7 +241,7 @@ priv fn bind_keys(mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_ESCAPE }, ui.Mods {}, Msg.ToggleMode)
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_PEN }, ui.Mods {}, Msg.Pen) // B
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_ERASER }, ui.Mods {}, Msg.Eraser) // E
-    v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_CLEAR }, ui.Mods {}, Msg.Clear) // A: annotations, C: paper
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_CLEAR }, ui.Mods {}, Msg.Clear)
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_UNDO }, ui.Mods {}, Msg.Undo) // Ctrl+Z
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_REDO }, ui.Mods {}, Msg.Redo) // Ctrl+Y
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_KEY_SIZE_SMALLER }, ui.Mods {}, Msg.SizeSmaller) // [
@@ -351,9 +359,9 @@ priv fn hud(mut v: ui.View<Msg>, app: App, screen: ui.app.Size) {
                 hud_button(mut v, hud_slot_key(HUD_SLOT_REDO), HUD_BTN_W, regular_style, .Redo, false, hud_slot_label(HUD_SLOT_REDO), |mut c| {
                     paint_icon_redo(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, redo_color)
                 })
-                let can_clear = if app.paper.visible { app.paper.doc.stroke_count() > 0u64 || app.paper.doc.pan_x() != 0.0 || app.paper.doc.pan_y() != 0.0 } else { app.doc.stroke_count() > 0u64 }
+                let can_clear = app.doc.stroke_count() > 0u64 || app.paper.doc.stroke_count() > 0u64 || app.paper.doc.pan_x() != 0.0 || app.paper.doc.pan_y() != 0.0
                 let clear_color = if can_clear { hud_icon() } else { hud_icon_muted() }
-                hud_button(mut v, hud_slot_key(HUD_SLOT_CLEAR), HUD_BTN_W, regular_style, .Clear, false, if app.paper.visible { "清空草稿 [C]" } else { hud_slot_label(HUD_SLOT_CLEAR) }, |mut c| {
+                hud_button(mut v, hud_slot_key(HUD_SLOT_CLEAR), HUD_BTN_W, regular_style, .Clear, false, hud_slot_label(HUD_SLOT_CLEAR), |mut c| {
                     paint_icon_clear(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, clear_color)
                 })
 
@@ -418,7 +426,7 @@ priv fn hud(mut v: ui.View<Msg>, app: App, screen: ui.app.Size) {
     if !hovered.is_none() {
         let slot = hud_slot_under(hovered, hud_id)
         if slot < HUD_SLOT_COUNT {
-            let label = if slot == HUD_SLOT_CLEAR && app.paper.visible { "清空草稿 [C]" } else { hud_slot_label(slot) }
+            let label = hud_slot_label(slot)
             let font = ui.Font.sized(HUD_TIP_FONT_PT, ui.FACE_MEDIUM)
             let text_w = v.measure_text(label, font)
             let tip_w = text_w + HUD_TIP_PAD_X * 2.0

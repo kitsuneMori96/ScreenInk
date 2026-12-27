@@ -107,7 +107,7 @@ HUD 按钮（鼠标或笔点按转发）───────────┤    
 
 ## HUD 与视图（`view.blood`）
 
-- `Paper` 持有独立的会话级 `InkDoc` 和视口，按落笔位置锁定手势，纸内使用局部坐标及 `clip_children`。显示时两层平分扣除网格预留后的帧预算。`Alt+X` 切换纸张并同步书写快捷键，清空草稿将平移量一起记入历史。
+- `Paper` 持有独立的会话级 `InkDoc` 和视口，按落笔位置锁定手势，纸内使用局部坐标及 `clip_children`。显示时两层平分扣除网格预留后的帧预算。`Alt+X` 切换纸张。四边和四角在落笔时确定拖动方向，对边固定。草稿只同步手选工具，临时橡皮按输入更新。`A` 同时清空当前页和草稿，两个历史栈顶的清空编号相同时联动撤销和重做。
 - `hud-row` 右对齐。`App.panel` 在 Closed、Brush 和 Actions 间切换；画笔、草稿纸和更多入口位置固定，附加按钮向左展开。落笔或切换模式收起，继续处理该次输入。
 - `panel_range` 选择当前显示的槽位区间，`hud_bounds` 叠加入口、间隔、内边距和命中余量；模式与面板变化时同步给笔输入垫片。
 - HUD 槽位建模：`HUD_SLOT_COUNT = 19`（0 画笔、1 橡皮、2 分隔、3–5 细/中/粗、6 分隔、7–12 六色、13 分隔、14 撤销、15 重做、16 清空、17 分隔、18 回穿透），每槽有固定宽度 `hud_slot_width`、稳定声明 key `hud_slot_key`（与 `hud` 里的按钮 key 一一对应）和提示/无障碍文案 `hud_slot_label`（`Pen [B]`、`Eraser [E / Ctrl+Alt+E]`、`Red [1]`、`Undo [Ctrl+Z]`、`Pass-through [Alt+Z]` 等）；`hud_slot_center_x` 镜像胶囊行布局算出槽位中心 x（供 tooltip 对齐），`view_tests.blood` 固定中心与边缘夹紧几何。

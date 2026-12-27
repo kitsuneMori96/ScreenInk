@@ -14,6 +14,10 @@ pub struct Paper {
     priv sw: f32
     priv sh: f32
     priv grip: PaperGrip = .Idle
+    priv left: bool = false
+    priv right: bool = false
+    priv top: bool = false
+    priv bottom: bool = false
     priv dx: f32 = 0.0
     priv dy: f32 = 0.0
 }
@@ -36,18 +40,25 @@ pub fn Paper.stop(mut p: Paper) {
 pub fn Paper.down(mut p: Paper, x: f32, y: f32, t: u64, pressure: Option<f32>, pen: PenMods) {
     let u = x - p.x
     let v = y - p.y
+    let corner = (u < PAPER_GRIP || u >= p.w - PAPER_GRIP) && (v < PAPER_GRIP || v >= p.h - PAPER_GRIP)
     p.doc.set_pen_eraser(pen.eraser)
     if pen.pan {
         p.grip = .Ink
         p.doc.pan_begin(u, v)
-    } else if v < PAPER_GRIP && u > p.w * 0.5 - PAPER_GRIP && u < p.w * 0.5 + PAPER_GRIP {
+    } else if v >= PAPER_EDGE && v < PAPER_GRIP && u > p.w * 0.5 - PAPER_GRIP && u < p.w * 0.5 + PAPER_GRIP {
         p.grip = .Move
         p.dx = u
         p.dy = v
-    } else if u > p.w - PAPER_GRIP && v > p.h - PAPER_GRIP {
+    } else if u < PAPER_EDGE || v < PAPER_EDGE || u >= p.w - PAPER_EDGE || v >= p.h - PAPER_EDGE
+        || corner {
         p.grip = .Resize
-        p.dx = u - p.w
-        p.dy = v - p.h
+        let edge = if corner { PAPER_GRIP } else { PAPER_EDGE }
+        p.left = u < edge
+        p.right = u >= p.w - edge
+        p.top = v < edge
+        p.bottom = v >= p.h - edge
+        p.dx = if p.left { u } else { u - p.w }
+        p.dy = if p.top { v } else { v - p.h }
     } else {
         p.grip = .Ink
         p.doc.pointer_down(u, v, t, pressure)
@@ -66,8 +77,20 @@ pub fn Paper.drag(mut p: Paper, x: f32, y: f32, t: u64, pressure: Option<f32>, p
             p.y = bounded(y - p.dy, 0.0, p.sh - p.h)
         }
         .Resize => {
-            p.w = bounded(x - p.x - p.dx, PAPER_MIN_W, p.sw - p.x)
-            p.h = bounded(y - p.y - p.dy, PAPER_MIN_H, p.sh - p.y)
+            if p.left {
+                let right = p.x + p.w
+                p.x = bounded(x - p.dx, 0.0, right - PAPER_MIN_W)
+                p.w = right - p.x
+            } else if p.right {
+                p.w = bounded(x - p.x - p.dx, PAPER_MIN_W, p.sw - p.x)
+            }
+            if p.top {
+                let bottom = p.y + p.h
+                p.y = bounded(y - p.dy, 0.0, bottom - PAPER_MIN_H)
+                p.h = bottom - p.y
+            } else if p.bottom {
+                p.h = bounded(y - p.y - p.dy, PAPER_MIN_H, p.sh - p.y)
+            }
         }
         .Ink => {
             p.doc.set_pen_eraser(pen.eraser)

@@ -86,6 +86,7 @@ pub enum HudPanel { Closed, Brush, Actions }
 /// Application state: the active page's ink document, remembered inactive pages, and overlay
 /// bookkeeping used by the main loop.
 pub struct App {
+    priv clear_id: u64 = 0u64
     pub grab: bool = false
     pub motion: Motion = Motion {}
     pub paper: Paper
@@ -122,6 +123,10 @@ pub fn App.needs_page_watch(a: App) -> bool {
 /// unit-tested without a window host. Platform side effects (toggling click-through, swapping
 /// shortcut registrations) are derived from the resulting state by the main loop.
 pub fn App.handle(mut a: App, move msg: Msg) {
+    if msg is .Pen || msg is .Eraser || msg is .Color { .. } || msg is .Size { .. } || msg is .SizeSmaller || msg is .SizeLarger || msg is .ToggleMode || msg is .TogglePaper {
+        a.doc.set_pen_eraser(false)
+        a.paper.doc.set_pen_eraser(false)
+    }
     match move msg {
         .TogglePanel { panel } => {
             if a.interactive {
@@ -158,13 +163,27 @@ pub fn App.handle(mut a: App, move msg: Msg) {
         }
         .Clear => {
             a.motion = Motion {}
-            if a.paper.visible {
-                a.paper.active = true
-                a.paper.doc.clear_view(true)
-            } else { a.doc.clear() }
+            a.paper.stop()
+            let screen = a.doc.stroke_count() > 0u64
+            let paper = a.paper.doc.stroke_count() > 0u64 || a.paper.doc.pan_x() != 0.0 || a.paper.doc.pan_y() != 0.0
+            if !screen && !paper { return }
+            a.clear_id += 1u64
+            a.paper.active = !screen
+            if paper { a.doc.clear_view(false, a.clear_id) } else { a.doc.clear() }
+            a.paper.doc.clear_view(true, a.clear_id)
         }
-        .Undo => { if a.paper.active { a.paper.doc.undo() } else { a.doc.undo() } }
-        .Redo => { if a.paper.active { a.paper.doc.redo() } else { a.doc.redo() } }
+        .Undo => {
+            let id = a.doc.clear_group(false)
+            let both = id != 0u64 && id == a.paper.doc.clear_group(false)
+            if both || a.paper.active { a.paper.doc.undo() }
+            if both || !a.paper.active { a.doc.undo() }
+        }
+        .Redo => {
+            let id = a.doc.clear_group(true)
+            let both = id != 0u64 && id == a.paper.doc.clear_group(true)
+            if both || a.paper.active { a.paper.doc.redo() }
+            if both || !a.paper.active { a.doc.redo() }
+        }
         .Pen => { a.grab = false; a.doc.set_tool(.Pen) }
         .Eraser => { a.grab = false; a.doc.set_tool(.Eraser) }
         .Color { ink } => { a.grab = false; a.doc.select_color(ink) }
@@ -181,15 +200,13 @@ pub fn App.handle(mut a: App, move msg: Msg) {
             a.panel = .Closed
             let mods = PenMods { eraser: pen.eraser, pan: pen.pan || (a.grab && !pen.eraser) }
             a.motion = Motion { x, y, t }
+            a.doc.set_pen_eraser(pen.eraser)
             a.paper.active = a.paper.contains(x, y)
             if a.paper.active {
-                a.paper.doc.select_color(a.doc.ink())
-                a.paper.doc.set_size(a.doc.size())
-                a.paper.doc.set_tool(a.doc.tool())
+                a.paper.doc.restore_brush(a.doc.brush_code())
                 a.paper.down(x, y, t, pressure, mods)
                 return
             }
-            a.doc.set_pen_eraser(pen.eraser)
             if mods.pan {
                 a.doc.pan_begin(x, y)
             } else {
@@ -200,11 +217,11 @@ pub fn App.handle(mut a: App, move msg: Msg) {
             if a.doc.is_panning() || a.paper.doc.is_panning() {
                 a.motion.sample(x, y, t)
             }
+            a.doc.set_pen_eraser(pen.eraser)
             if a.paper.active {
                 a.paper.drag(x, y, t, pressure, pen)
                 return
             }
-            a.doc.set_pen_eraser(pen.eraser)
             if a.doc.is_panning() {
                 a.doc.pan_to(x, y)
             } else {
