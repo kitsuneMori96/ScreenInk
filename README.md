@@ -2,7 +2,7 @@
 
 `scripts/build.ps1` 默认使用 `BLOOD_CPU=generic`，生成的 x64 程序可在没有 AVX 的 Surface Go（Pentium 4415Y）上运行。显式设置 `BLOOD_CPU` 会覆盖此默认值。
 
-依赖的 `ui`/`ui.app` 来自自有最小快照仓库 `kitsuneMori96/blood-ui-min`（Blood v0.0.22 的 `pkg/ui` + `pkg/abi`，仅增加 Windows 六个 PSO 并行创建的本地补丁）；Surface Go 上启动到就绪提示由约 1.95 秒降至 1.11–1.16 秒。Blood 上游不接受外部 PR，升级 `ui` 时需重新评估并移植此补丁。
+工具链固定在根 `workspace.blood` 的 Blood 0.0.25。依赖的 `ui`/`ui.app` 来自自有最小快照仓库 `kitsuneMori96/blood-ui-min`（Blood v0.0.25 的 `pkg/ui`、`pkg/abi`、`pkg/color`、`pkg/gpu`、`pkg/motion`、`pkg/verify` 原样快照）。Blood 上游不接受外部 PR，升级 `ui` 时需重新评估并移植本地补丁。
 
 穿透待命时，所有页面都没有笔迹就暂停页面轮询。只要有一页留有笔迹，切回该页仍会自动显示批注。
 
@@ -10,13 +10,14 @@
 
 用 [Blood](https://github.com/anomalyco/blood) 开发的 Windows 屏幕批注工具：按全局热键呼出全屏透明覆盖层，直接在网课 / PPT / 任意窗口上书写标注，切回穿透后鼠标照常操作底层应用。
 
-> 当前状态：早期原型（pre-alpha），仅在 Windows 10/11 x64 + Blood 0.0.22 上验证过。透明覆盖层、全局热键、托盘图标与启动/退出提示、按窗口/标签页记忆、OneNote 风格 HUD（含悬停/按下反馈）、画笔/橡皮/三档笔宽/撤销重做/可撤销清空、细描边、数位板压感曲线/平滑/无损事件队列/曲线渲染、笔侧键临时橡皮与画布平移、笔点按 HUD 已跑通（压感、高采样队列、触摸防误触、临时橡皮、 HUD 操作均用合成 `WM_POINTER` 注入验证；合成注入无法设置 `THIRDBUTTON`，`THIRDBUTTON` 平移同样走同一状态机，真实数位板手感、坐标与侧键上报仍待实机确认），详见 [路线图](docs/ROADMAP.md)。
+> 当前状态：早期原型（pre-alpha），仅在 Windows 10/11 x64 + Blood 0.0.25 上验证过。透明覆盖层、全局热键、托盘图标与启动/退出提示、按窗口/标签页记忆、OneNote 风格 HUD（含悬停/按下反馈）、画笔/橡皮/三档笔宽/撤销重做/可撤销清空、细描边、数位板压感曲线/平滑/无损事件队列/曲线渲染、笔侧键临时橡皮与画布平移、笔点按 HUD 已跑通（压感、高采样队列、触摸防误触、临时橡皮、 HUD 操作均用合成 `WM_POINTER` 注入验证；合成注入无法设置 `THIRDBUTTON`，`THIRDBUTTON` 平移同样走同一状态机，真实数位板手感、坐标与侧键上报仍待实机确认），详见 [路线图](docs/ROADMAP.md)。
 
 ## 功能
 
 - 全屏透明置顶覆盖层（`OverlayHud`），启动即穿透，不挡底层窗口
 - 系统托盘常驻图标：就绪后短暂显示开始书写的快捷键，悬停托盘图标直接多行列出完整快捷键（模式切换、橡皮、画笔/橡皮/清空、撤销/重做、笔宽、颜色、`Esc` 回穿透）；左键单击托盘图标切换模式，右键菜单可切换书写模式、打开「快捷键说明」子菜单（完整列出全局与书写模式快捷键）或退出 ScreenInk；退出前移除图标并显示退出提示，Explorer 重启后自动重新添加图标
 - 全局热键 `Alt+Z` 在「书写 / 穿透」模式间切换，切换后墨迹保留（被占用时可用备用 `Ctrl+Alt+D`）；切换只改现有窗口的扩展样式，不销毁/重建覆盖层，实测数毫秒生效；热键注册失败的组合约每秒自动重试，退出时在退出提示停留前先释放全部全局与书写热键，退出后立即重新启动的新实例可马上使用 `Alt+Z`
+- 首笔延迟日志：每次通过全局热键进入书写模式后，第一个笔尖或鼠标接触事件会向 `%LOCALAPPDATA%\ScreenInk\input-timing.log` 追加一行 UTF-16LE 记录，包含本地时间、`uptime_ms`、触发键（`Alt+Z` / `Ctrl+Alt+D`）、输入类型（笔 / 鼠标）、工具（画笔 / 橡皮）以及 `key_apply_us`（热键到穿透样式切换完成）、`key_down_us`（热键到首个接触事件时间戳）、`apply_down_us`（样式切换完成到首个接触）；不记录坐标、窗口标题或笔迹。日志仅供按真实使用情况评估首笔延迟，写入失败不影响输入
 - 书写模式快捷键（`B`/`E`/`A` 或 `C`、`Ctrl+Z`/`Ctrl+Y`、`[`/`]`、`1`–`6`、`Esc`）只在书写模式注册为热键、切回穿透立即释放；覆盖层不抢键盘焦点，所以书写时这些单键不会输入到底层应用
 - 批注按窗口/标签页附着：切到别的窗口或 Edge 标签页时只显示那一页的墨迹，切回来自动恢复（含该页的撤销/重做历史）；最多记住 24 个非活动页（LRU 淘汰），当前工具、颜色与笔宽全局保持
 - 书写时右上角显示当前画笔、方格纸和「…」。点画笔向左展开画笔、橡皮、三档笔宽和六色；点「…」展开撤销、重做、清空和回穿透。再点同一入口或直接落笔收起。快捷键始终可用，画笔图标显示当前颜色和粗细。
@@ -61,7 +62,7 @@ HUD 上同类操作都可以直接点：工具、笔宽档位、颜色圆点、�
 
 运行已构建好的 `screenink.exe` 即可：启动后默认是穿透模式，托盘区出现 ScreenInk 图标并弹出启动提示，按 `Alt+Z` 或单击托盘图标开始书写；悬停托盘图标即可直接看到完整快捷键，右键「快捷键说明」子菜单还列出备用组合（`Ctrl+Alt+D` / `Ctrl+Alt+E`）；右键托盘图标选「退出 ScreenInk」退出（会显示退出提示）。
 
-环境要求：Windows 10/11 x64、[Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22)、LLVM/Clang 16+、Visual Studio Build Tools（C++ 工作负载，链接 `ui` 包的 C 壳需要）。
+环境要求：Windows 10/11 x64、[Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25)、LLVM/Clang 16+、Visual Studio Build Tools（C++ 工作负载，链接 `ui` 包的 C 壳需要）。
 
 ```powershell
 # 一条命令跑完 check / test / lint / build
@@ -92,6 +93,8 @@ view.blood          视图：画布、快捷键绑定、右上角精简胶囊 HU
 overlay.blood       平台适配：OverlayHud 规格、运行期点击穿透切换与全局热键掩码式注册/释放
 shortcut.blood      平台适配：书写模式快捷键（B/E/A或C/Ctrl+Z/Ctrl+Y/[/]/1-6/Esc）掩码式注册与释放
 pen.blood           平台适配：Win32 压感 FFI 封装、无损事件队列读取、压力归一化与侧键标志解码
+timing.blood        纯状态机与日志 FFI：记录全局模式热键到首个接触的延迟
+win/timing_win.c    平台垫片：向 %LOCALAPPDATA%\ScreenInk\input-timing.log 追加 UTF-16LE 首笔延迟记录
 icon.blood          平台适配：给覆盖层窗口挂上嵌入的应用图标
 tray.blood          平台适配：系统托盘图标 FFI 封装（挂接/状态更新/移除/命令队列读取）
 win/pen_win.c       平台垫片：子类化覆盖层窗口，截获 WM_POINTER 笔压/历史/侧键并写入无损事件队列、HUD 转发为鼠标消息、零压力接触状态机、吞掉触摸
@@ -100,7 +103,7 @@ win/shortcut_win.c  平台垫片：在非激活覆盖层窗口上 RegisterHotKey
 win/overlay_win.c   平台垫片：在现有覆盖层 HWND 上运行期增删 WS_EX_LAYERED | WS_EX_TRANSPARENT（不重建窗口）
 win/icon_win.c      平台垫片：加载 exe 内嵌图标资源（ID 101）并 WM_SETICON 到覆盖层窗口
 assets/             应用图标（screenink.ico 多尺寸 + PNG 源图）
-*_tests.blood       纯逻辑单元测试（ink / palette / app / pen / view），不依赖窗口宿主
+*_tests.blood       纯逻辑单元测试（ink / palette / app / pen / view / timing），不依赖窗口宿主
 scripts/build.ps1   可复现的 check / test / lint / build 脚本；build 后把 PE 子系统改为 Windows GUI 并嵌入 assets/screenink.ico
 docs/               架构说明与路线图
 ```
@@ -113,9 +116,10 @@ docs/               架构说明与路线图
 - **压感与侧键的硬件边界**：Windows Ink 把 8192 级硬件压力归一化为 `0..=1024` 再交给 `POINTER_PEN_INFO.pressure`，应用层无法拿到原始 8192 级；已用死区、gamma、EMA 平滑与历史回放挖掘这 1024 级精度。第一侧键依赖驱动上报 `SECONDBUTTON`（或 `PEN_FLAG_BARREL`/`PEN_FLAG_ERASER`）。无独立按钮位时，全程零压的轻触也可能被当成侧键点击。
 - 第二侧键切换已用模拟事件做回归测试；Windows 合成注入不支持 `THIRDBUTTON`，具体驱动映射与手感仍需真笔确认。
 - **状态提示**：启动时先创建托盘，初始化期间按 `Alt+Z` 会记住切换请求。就绪后在主屏工作区底部显示约 1.5 秒的点击穿透提示，进入书写立即收起；快捷键注册失败时提示约 2.8 秒。退出时先移除图标，提示约 1.1 秒。所有提示均为自绘，不进入系统通知中心。
-- 书写模式与穿透模式切换通过根包 FFI 垫片（`win/overlay_win.c`）直接修改现有窗口的 `WS_EX_LAYERED | WS_EX_TRANSPARENT`，不再重建窗口（启动时仍要一次性创建 DComposition/D3D12 覆盖层，约 0.6 秒）；`ui` 0.0.22 没有运行时点击穿透 API，依赖其私有 C 符号 `ui_win_hwnd_for_host`，升级 `ui` 时需回归验证
+- 书写模式与穿透模式切换通过根包 FFI 垫片（`win/overlay_win.c`）直接修改现有窗口的 `WS_EX_LAYERED | WS_EX_TRANSPARENT`，不再重建窗口（启动时仍要一次性创建 DComposition/D3D12 覆盖层，约 0.6 秒）；`ui` 没有运行时点击穿透 API，依赖其私有 C 符号 `ui_win_hwnd_for_host`，升级 `ui` 时需回归验证
 - 书写模式快捷键依赖临时注册的系统热键：书写期间这些单键（含 `1`–`6`、`[`/`]`、`B`/`E`/`A` 或 `C` 等）会被 ScreenInk 截获，不会传给底层应用；切回穿透后释放。若其他应用已注册同名组合（常见于 `Ctrl+Z`/`Ctrl+Y`），该快捷键不生效，可改用 HUD 按钮
 - 书写模式下底层画面会轻微泛白（原因未定位，穿透模式无此现象）
+- 首笔延迟日志只记录热键到首个接触事件的时间差，接触事件可能被系统合并或丢弃后由后续事件代替；分析时需结合实际笔迹是否成功出现
 - 启动时按主屏分辨率和 DPI 设置覆盖层，底部预留约一个逻辑像素，避免触发 Windows 全屏判定。改分辨率、缩放或旋转屏幕后请重启；暂不覆盖副屏。
 - 分页渲染：每页上限 120 条墨迹线段（每条描边+本色两次绘制，总 240 条，低于 `ui.canvas` 硬上限 256），超出后新开一页（每页一个全屏 canvas）；普通笔迹始终按原始点绘制并用二次贝塞尔平滑，只有单笔超过 120 段时该笔才在独占页内抽样，超长单笔仍有折线感；画布平移保存在 `PageInk` 快照里随页切换恢复，但不落盘
 - 橡皮只按已记录的顶点判断距离，可能漏擦线段中段；一次拖动中每擦掉一批笔画各占一个撤销步（不是整次拖动合并一步）

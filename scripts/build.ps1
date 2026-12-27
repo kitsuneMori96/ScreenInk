@@ -71,7 +71,7 @@ $bloodCandidates = @(
 )
 $bloodExe = Find-Executable -Candidates $bloodCandidates -Label 'blood.exe'
 if (-not $bloodExe -and $Task -ne 'pen') {
-    throw 'Blood was not found. Install Blood 0.0.22 and put its bin directory on PATH, or pass -Blood <path-to-blood.exe>.'
+    throw 'Blood was not found. Install Blood 0.0.25 and put its bin directory on PATH, or pass -Blood <path-to-blood.exe>.'
 }
 if ($bloodExe) {
     $bloodDir = Split-Path -Parent $bloodExe
@@ -231,7 +231,7 @@ function Set-ExeIcon {
     Write-Host "> embedded icon $([System.IO.Path]::GetFileName($IcoPath)) -> $([System.IO.Path]::GetFileName($ExePath))"
 }
 
-# Blood 0.0.22 links a console-subsystem PE (`Subsystem = 3`), which spawns a console window
+# Blood 0.0.25 links a console-subsystem PE (`Subsystem = 3`), which spawns a console window
 # when screenink.exe is started outside a terminal. That would steal focus from the page the
 # overlay annotates (and break page binding). Flip the PE optional-header Subsystem field to
 # Windows GUI (`2`) after linking; the CRT entry point still calls `main`.

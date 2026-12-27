@@ -10,7 +10,7 @@
 
 - 在任意 Windows 应用之上提供全屏透明批注层，启动即穿透，不干扰底层鼠标操作。
 - 领域规则（墨迹、擦除、撤销、采样）是纯函数，可脱离显示环境做单元测试。
-- 平台适配层保持薄：Blood 0.0.22 的 `ui`/`ui.app` 是 pre-alpha，未来升级或替换时只动少数文件。
+- 平台适配层保持薄：Blood 0.0.25 的 `ui`/`ui.app` 是 pre-alpha，未来升级或替换时只动少数文件。
 
 当前非目标：多显示器、持久化/导出、配置文件、插件系统、跨平台（`ui` 包虽跨平台，但热键虚拟键码与覆盖层验证目前只针对 Windows）。
 
@@ -31,7 +31,7 @@
 ```
 
 - **领域层**：`config.blood`（常量）、`palette.blood`（颜色 id ↔ `ui.Color`）、`ink.blood`（`InkDoc` 与全部墨迹规则）。`ink.blood` 不引用 `Msg`、`ui.WindowHost`、`ui.InputEvent` 或画布。
-- **适配层**：`render.blood` 按 `InkPage` 把 `InkDoc` 画到 `ui.canvas.Ctx`（应用世界→屏幕平移偏移，用 Catmull-Rom 切线的二次贝塞尔平滑笔迹）；`input.blood` 把鼠标 `ui.InputEvent` 变成 `Msg`（`None` 压力、无侧键），并把 `pen.blood` 的无损笔事件队列逐条翻成同样的 `Msg` 流（每样本自带压力与侧键标志）；`overlay.blood` 描述 `OverlayHud` 窗口、运行期切换点击穿透并注册全局热键；`win/overlay_win.c` 是它的 FFI 垫片（对现有 HWND 增删 `WS_EX_LAYERED | WS_EX_TRANSPARENT`）；`shortcut.blood` 在书写模式把快捷键注册成系统热键、穿透时释放；`view.blood` 投影 `App`（每页一个全屏 canvas + 固定输入层）并绑定快捷键/HUD。`pen.blood` + `win/pen_win.c` 是 Win32 笔输入垫片：子类化覆盖层窗口、把笔 `WM_POINTER`（含 `GetPointerPenInfoHistory` 合并历史与侧键）按样本写入 512 项无损事件队列（逻辑坐标、QPC 时间戳、原始压力、侧键标志），通过 `ui_win_post_wake` 唤醒主循环；落在 HUD 胶囊内的笔接触/悬停仍转发为鼠标消息给 `ui`。`icon.blood` + `win/icon_win.c` 把 exe 内嵌图标资源挂到覆盖层窗口；`tray.blood` + `win/tray_win.c` 管理系统托盘图标、启动/退出提示、左键切换与右键菜单，并用命令队列 + `ui_win_post_wake` 把托盘操作交回主循环；`page.blood` + `win/page_win.c` 读取前台窗口/标题并哈希成页面 key；`shortcut.blood` + `win/shortcut_win.c` 在覆盖层窗口上注册/注销书写模式快捷键热键。适配层不写领域规则。
+- **适配层**：`render.blood` 按 `InkPage` 把 `InkDoc` 画到 `ui.canvas.Ctx`（应用世界→屏幕平移偏移，用 Catmull-Rom 切线的二次贝塞尔平滑笔迹）；`input.blood` 把鼠标 `ui.InputEvent` 变成 `Msg`（`None` 压力、无侧键），并把 `pen.blood` 的无损笔事件队列逐条翻成同样的 `Msg` 流（每样本自带压力与侧键标志）；`overlay.blood` 描述 `OverlayHud` 窗口、运行期切换点击穿透并注册全局热键；`win/overlay_win.c` 是它的 FFI 垫片（对现有 HWND 增删 `WS_EX_LAYERED | WS_EX_TRANSPARENT`）；`shortcut.blood` 在书写模式把快捷键注册成系统热键、穿透时释放；`view.blood` 投影 `App`（每页一个全屏 canvas + 固定输入层）并绑定快捷键/HUD。`pen.blood` + `win/pen_win.c` 是 Win32 笔输入垫片：子类化覆盖层窗口、把笔 `WM_POINTER`（含 `GetPointerPenInfoHistory` 合并历史与侧键）按样本写入 512 项无损事件队列（逻辑坐标、QPC 时间戳、原始压力、侧键标志），通过 `ui_win_post_wake` 唤醒主循环；落在 HUD 胶囊内的笔接触/悬停仍转发为鼠标消息给 `ui`。`icon.blood` + `win/icon_win.c` 把 exe 内嵌图标资源挂到覆盖层窗口；`tray.blood` + `win/tray_win.c` 管理系统托盘图标、启动/退出提示、左键切换与右键菜单，并用命令队列 + `ui_win_post_wake` 把托盘操作交回主循环；`page.blood` + `win/page_win.c` 读取前台窗口/标题并哈希成页面 key；`shortcut.blood` + `win/shortcut_win.c` 在覆盖层窗口上注册/注销书写模式快捷键热键；`timing.blood` + `win/timing_win.c` 记录全局模式热键到首个接触的延迟，向 `%LOCALAPPDATA%\ScreenInk\input-timing.log` 追加 UTF-16LE 记录。适配层不写领域规则。
 - **状态层**：`app.blood` 定义 `Win`、`Msg`、`App`，以及唯一的状态迁移函数 `App.handle`。它是纯函数（除写入传入的 `App` 外无副作用），因此快捷键/HUD/指针事件的语义都能在 `app_tests.blood` 里固定下来。
 - **组合根**：`main.blood` 是唯一接触 `ui.app.Runner` 的地方，负责主线程序列、模式就地切换（点击穿透样式/书写快捷键/托盘状态）、首次热键与垫片/托盘挂接、托盘命令消费和绘制/消息分发。
 
@@ -102,7 +102,7 @@ HUD 按钮（鼠标或笔点按转发）───────────┤    
 - `sampled_segment_count(n, stride) = (n - 2) / stride + 1`（`n >= 2`，`stride >= 1`），对应采样下标 `0, stride, 2*stride, ...` 加上必然包含的末点 `n-1`。
 - Win32 D3D12 的 `MAX_STROKES = 4096` 由所有画布共用。扣除 HUD 预留 128 条和双层绘制开销，`InkDoc.plan_pages` 先从 1984 段中为最新一笔保留单页所需段数，再给可见旧笔各留一段，剩余额度按额外段数需求分配，步长变化或满页时换页。连每笔一段都放不下时只显示最近的笔画；原始数据不变。
 - `view.draw` 为每个 `InkPage` 在 `root` 里叠一个全屏 `stack_at("ink-page", i)` + `canvas("ink")`；`paint_page` 应用 `pan_x/pan_y` 偏移后只画该页的笔画段。`paint_stroke` 对相邻采样点用 Catmull-Rom 切线转成一个二次贝塞尔控制点（`c.quad_bezier`，仍是一条画布线段、预算不变），首尾段用端点切线退化；先画该笔全部描边段再画全部本色段（避免圆头端帽把描边盖到相邻本色段上），线宽取两端点 `w` 的平均值。HUD 与输入层不应用 pan，保持在屏幕原位。
-- 所有页面之后固定放一个全屏空 `stack("ink-input")` 并在它上面挂 `on_input`：Blood 0.0.22 的 `View.on_input` 挂在“最后关闭的节点”上，页数变化（包括第一笔让 0 页变 1 页）不能改变输入目标节点，否则按下的 `InputGrip` 会失效、首个 `Up` 丢失，`drawing` 一直为真，后续悬停 `Move` 会被接到当前笔迹上拉出斜线。
+- 所有页面之后固定放一个全屏空 `stack("ink-input")` 并在它上面挂 `on_input`：Blood 0.0.25 的 `View.on_input` 挂在“最后关闭的节点”上，页数变化（包括第一笔让 0 页变 1 页）不能改变输入目标节点，否则按下的 `InputGrip` 会失效、首个 `Up` 丢失，`drawing` 一直为真，后续悬停 `Move` 会被接到当前笔迹上拉出斜线。
 - 代价：单笔超过 120 段时仍会被抽样，步长 > 1 时该笔会有可见折线感；“单笔拆页/预算内重采样”仍列入路线图（分段贝塞尔平滑已完成）。
 
 ## HUD 与视图（`view.blood`）
@@ -113,7 +113,7 @@ HUD 按钮（鼠标或笔点按转发）───────────┤    
 - `panel_range` 选择当前显示的槽位区间，`hud_bounds` 叠加入口、间隔、内边距和命中余量；模式与面板变化时同步给笔输入垫片。
 - HUD 槽位建模：`HUD_SLOT_COUNT = 19`（0 画笔、1 橡皮、2 分隔、3–5 细/中/粗、6 分隔、7–12 六色、13 分隔、14 撤销、15 重做、16 清空、17 分隔、18 回穿透），每槽有固定宽度 `hud_slot_width`、稳定声明 key `hud_slot_key`（与 `hud` 里的按钮 key 一一对应）和提示/无障碍文案 `hud_slot_label`（`Pen [B]`、`Eraser [E / Ctrl+Alt+E]`、`Red [1]`、`Undo [Ctrl+Z]`、`Pass-through [Alt+Z]` 等）；`hud_slot_center_x` 镜像胶囊行布局算出槽位中心 x（供 tooltip 对齐），`view_tests.blood` 固定中心与边缘夹紧几何。
 - `hud_slot_center_x` 从当前面板首个槽位开始累加宽度，`hud_tip_x` 将悬停快捷键提示限制在主屏内。
-- 控件由 `hud_button` 统一生成：外层是带 `Style` 的固定尺寸 `col(key, box, ...)`，内部放 `canvas_static("paint", ...)` 自绘图标，`on_click(Msg)` 与 `describe(flags, label)` 挂在外层 col 上。原因：`ui` 0.0.22 不给 `Spacer` 节点（`canvas_static_styled` 用的就是它）绘制 `Style.bg`/`hover_bg`/`pressed_bg`，只有容器节点才画按钮表面，所以悬停/按下/选中底色必须由外层 col 承载；也不能把 `canvas_static_styled` 直接当按钮。图标/色点/圆点用 `ui.canvas.Ctx` 自绘：`hud_dot` 用近零长度圆头线段画圆点，`hud_ring` 用 `arc` 画选中圈，撤销/重做画圆弧 + 箭头。
+- 控件由 `hud_button` 统一生成：外层是带 `Style` 的固定尺寸 `col(key, box, ...)`，内部放 `canvas_static("paint", ...)` 自绘图标，`on_click(Msg)` 与 `describe(flags, label)` 挂在外层 col 上。原因：`ui` 0.0.25 不给 `Spacer` 节点（`canvas_static_styled` 用的就是它）绘制 `Style.bg`/`hover_bg`/`pressed_bg`，只有容器节点才画按钮表面，所以悬停/按下/选中底色必须由外层 col 承载；也不能把 `canvas_static_styled` 直接当按钮。图标/色点/圆点用 `ui.canvas.Ctx` 自绘：`hud_dot` 用近零长度圆头线段画圆点，`hud_ring` 用 `arc` 画选中圈，撤销/重做画圆弧 + 箭头。
 - 样式：`regular_style`（透明底、`hud_hover`/`hud_pressed`）、`selected_style`（`hud_accent_tint*`）、`divider_style`（`hud_divider()`）。工具（画笔/橡皮）与笔宽档位选中时图标/圆点为珊瑚红 `hud_accent()`；颜色圆点选中时外加珊瑚红圈，白色圆点额外加浅色细描边防与石墨底融在一起；撤销/重做/清空在无内容时用 `hud_icon_muted()` 置灰。全部尺寸与颜色在 `config.blood`（`HUD_*`、`HUD_TIP_*`）与 `palette.blood`（`hud_*`、`hud_tip_*`）集中定义。
 - 胶囊 `row("hud")` 关闭后在它上面挂 `v.on_input(|move _e| .Take)`：`View.on_input` 附着到“刚关闭的节点”，用 `defer v.end` 会挂到最后一个按钮 `act-pass` 上（错误目标），所以这里整组跑在独立作用域里显式结束并在作用域后调用。它吞掉胶囊间隙/内边距上的 `Down`/`Move`/`Up`，防止落到全屏画布 `on_input` 触发落墨，按钮自身的点击与悬停仍正常（`ui` 先从最内层按钮命中）。HUD 悬停/按下视觉反馈已实测有效。
 - 键位：`B`/`E`、`A` 或 `C`、`Ctrl+Z`、`Ctrl+Y`、`[`/`]`（`SizeSmaller`/`SizeLarger`）、`1`–`6`、`Esc`；全局热键不变。由于 `OverlayHud` 不接收键盘焦点，这些键都在书写模式由 `shortcut.register_drawing_shortcuts` 注册为 Win32 热键，`view.bind_keys` 一律用空 `Mods` 的 `KeyIn.Hotkey { id }` 绑定（`WM_HOTKEY` 只携带 id）。
@@ -135,7 +135,13 @@ HUD 按钮（鼠标或笔点按转发）───────────┤    
 - 鼠标（无压力样本）继续用速度曲线：`width_for_speed(size, speed)`，`speed = 距离(px) / 时间(ms)`，宽 = `clamp(pen_width_base(size) - speed * falloff, lo, hi)`，其中 `falloff = PEN_SPEED_FALLOFF * (base / PEN_WIDTH_MEDIUM_BASE)`。数位板有压力时用 `width_for_pressure(size, smoothed)`，忽略速度。
 - 三档笔宽（逻辑像素，默认细）：细 `0.35 / 1.35 / 2.6`、中 `0.6 / 2.3 / 4.6`、粗 `1.0 / 3.8 / 7.8`（`MIN / BASE / MAX`）；选择档位与选择颜色一样切回画笔并全局生效。压力映射不是线性：`pressure_curve` 先去掉 `PEN_PRESSURE_DEADZONE = 0.012` 再取 `gamma = 0.75`（`< 1` 展开常用的中低压力段，让粗细变化更明显），`smooth_pressure` 做权重 `0.6` 的 EMA；笔尖停顿仍按新压力更新当前笔迹最新点宽度。`Ink.w` 按“每点笔宽”存储（不是速度或压力值），渲染只消费 `w` 并加 `STROKE_OUTLINE_PAD = 0.5` 的深色描边。Windows 把硬件 8192 级压力归一化为 `0..=1024` 再交给应用，所以在应用层通过死区、gamma、EMA、历史回放与无损队列提升手感，而不是把 raw 上限改成 8192。
 
-## 平台适配事实（Blood 0.0.22，Windows 实测）
+## 首笔延迟日志（`timing.blood` + `win/timing_win.c`）
+
+- `Msg.ToggleModeHotkey { id }` 区分 `Alt+Z` 与备用 `Ctrl+Alt+D`，`App.handle` 仍走 `toggle_mode`；仅当热键把模式从穿透切到书写时 `InputTiming.begin` 记录起点（使用 `ui.WindowHost.now_ns()` 的实时 QPC 纳秒域，与笔事件/鼠标事件时间戳同源）。
+- 主循环实际应用点击穿透样式后调用 `timing.applied_at` 记录 `key_apply_us` 终点；第一个 `Msg.Down`（笔队列样本自带时间戳或鼠标事件 `time_ns`）调用 `timing.contact` 得到 `key_down_us = down - key`、`apply_down_us = down - applied`，随后取消等待直到下次热键进入书写。
+- 退出书写、取消/未进入书写或非热键触发的模式切换会取消未完成样本；`win/timing_win.c` 以 `FILE_APPEND_DATA` 追加一行，写失败静默忽略，不影响输入。日志只有触发键、输入类型、工具、三段耗时、本地时间和 `uptime_ms`，没有坐标、页面标题或笔迹。
+
+## 平台适配事实（Blood 0.0.25，Windows 实测）
 
 - **OverlayHud 窗口样式**：书写模式实测 `ex = 0x08200088`（`WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP`）；穿透模式实测 `ex = 0x082800A8`，额外带 `WS_EX_LAYERED (0x80000)` 与 `WS_EX_TRANSPARENT (0x20)`。改为运行期切换后两种模式下的 HWND 不变，样式位与旧版重建窗口时完全一致；`WindowFromPoint` 在穿透模式下命中底层窗口，书写模式下命中覆盖层，DComp 呈现与 HUD 重绘在增删 `WS_EX_LAYERED` 后保持正常。
 - **透明性**：非 DComp/HWND 模式会清成不透明深色；OverlayHud+DComp 路径以 alpha=0 清屏，穿透模式下底层画面正常可见。（书写模式下存在轻微泛白面纱，见路线图。）
@@ -210,4 +216,4 @@ MSI 上 Blood 0.0.22 默认生成的程序包含 AVX 指令，Surface Go 4415Y �
 
 2026-12-27 在临时诊断构建（不进入正式版）中用 QPC 标记测量 Surface Go 交互桌面启动链路：`main` 到托盘线程启动约 0.7ms、托盘窗口创建完成约 13ms、托盘图标添加完成约 69ms；GPU 设备/队列/root signature 约 103ms；**六个 PSO 同步创建合计约 1463ms**（quad 392、vibrancy 84、tri 127、glyph 129、stroke 636、image 95ms），占覆盖层初始化约 88%；交换链/DComp 约 87ms，挂接与首次绘制约 11ms，OSD 创建显示约 25ms。外部启动到就绪提示约 1946ms，到托盘窗口约 253ms；5 秒空白待命 CPU 0.0ms、工作集约 70MiB。落墨路径内部很快（On→首帧 P50 0.316ms、P95 1.156ms；Draw 主体 P50 0.171ms；Present P50 0.301ms），40 次外部像素检测 P50 18.51ms / P95 20.01ms / max 36.99ms，外部延迟主要来自桌面合成与显示提交。
 
-Blood 0.0.22 的 `ui/win/d3d12_win.c` 在 `shared_create_pipelines` 中串行创建上述 6 个 PSO。自有最小快照仓库 `kitsuneMori96/blood-ui-min`（`package.blood` 的 `ui` / `ui.app` Git 源，commit `272a0e4`；内容为 Blood v0.0.22 的 `pkg/ui` + `pkg/abi`）把六个创建任务分到六个线程并发调用 `make_pso`，全部完成后沿用原有非空校验。D3D12 device 的 pipeline state 创建接口为 free-threaded，各线程只写各自输出槽位。因为 Blood 上游不接受外部 PR，补丁保留在自有仓库；升级 `ui` 时需重新应用并回归。实测内部 PSO 阶段约 1463ms → 815ms，外部启动到就绪提示约 1946ms → 1114/1162ms（两次），落墨 P50 18.69–18.88ms、P95 20.39ms（其中一次出现 2 个约 37–39ms 尾部离群值），5 秒待命 CPU 0.0ms、工作集 72MiB，退出码 0。模式切换另用忙等轮询测 40 次往返（避免 `Thread.Sleep(1)` 在 Windows 上退化为约 15.6ms 定时器粒度造成假延迟）：`Alt+Z` 进入 P50 3.01ms / P95 4.40ms / max 5.20ms，`Esc` 回穿透 P50 1.51ms / P95 2.51ms / max 3.56ms，无性能回退。
+Blood 0.0.25 的官方 `ui/win/d3d12_win.c` 在 `shared_create_pipelines` 中串行创建上述 6 个 PSO。0.0.22 评估期间曾在自有最小快照仓库 `kitsuneMori96/blood-ui-min`（当时 commit `272a0e4`，内容为 Blood v0.0.22 的 `pkg/ui` + `pkg/abi`）中把六个创建任务分到六个线程并发调用 `make_pso`，全部完成后沿用原有非空校验；D3D12 device 的 pipeline state 创建接口为 free-threaded，各线程只写各自输出槽位。实测内部 PSO 阶段约 1463ms → 815ms，外部启动到就绪提示约 1946ms → 1114/1162ms（两次），落墨 P50 18.69–18.88ms、P95 20.39ms（其中一次出现 2 个约 37–39ms 尾部离群值），5 秒待命 CPU 0.0ms、工作集 72MiB，退出码 0；`Alt+Z` 进入 P50 3.01ms / P95 4.40ms / max 5.20ms，`Esc` 回穿透 P50 1.51ms / P95 2.51ms / max 3.56ms。2026-12-27 迁移到 Blood 0.0.25 时，自有快照更新为官方 v0.0.25 源码（commit `a4e3d169406201447ea8fe5e2644316d4921bc8b`，含 `pkg/ui`、`abi`、`color`、`gpu`、`motion`、`verify`），不包含此并行 PSO 补丁；启动回到约 1.8 秒，已接受作为版本跟进基线，后续再评估是否吸收该优化。

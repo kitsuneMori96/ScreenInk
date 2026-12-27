@@ -33,7 +33,7 @@ priv fn sync_cursor(a: App) needs { PenWin } {
 
 /// Process entry point. Returns 0 on a normal close, 2 if the overlay could not be opened.
 pub fn main() -> u8 {
-    provide { ui.WindowHost, PenWin, IconWin, TrayWin, PageWin, ShortcutWin, OverlayWin } {
+    provide { ui.WindowHost, PenWin, IconWin, TrayWin, PageWin, ShortcutWin, OverlayWin, TimingWin } {
         TrayWin.start()
         defer TrayWin.join()
         let failed = 0i32
@@ -52,6 +52,8 @@ pub fn main() -> u8 {
         let hot_mask: u32 = HOTKEY_MASK_NONE
         let sc_mask: u32 = SHORTCUT_MASK_NONE
         let last_hot_retry: u64 = 0u64
+        // Pending real-usage sample: from the global mode hotkey until the first contact.
+        let timing = InputTiming {}
         defer { if !clean { r.abort_turn() } }
         // Release hotkeys before showing the exit OSD and closing the renderer.
         defer {
@@ -104,6 +106,7 @@ pub fn main() -> u8 {
                 }
                 last_hot_retry = r.now_ns()
                 apply_overlay_mode(h, app.interactive)
+                timing.applied_at(ui.WindowHost.now_ns())
                 attach_pen(h)
                 sync_pen_hud_hit(screen.w, app.interactive, app.panel)
                 attach_icon(h)
@@ -121,6 +124,7 @@ pub fn main() -> u8 {
                     if id != 0u64 { app.handle(.Context { id }) }
                 }
                 apply_overlay_mode(h, app.interactive)
+                timing.applied_at(ui.WindowHost.now_ns())
                 if app.interactive {
                     sc_mask = register_drawing_shortcuts(h, SHORTCUT_MASK_NONE)
                 } else {
@@ -164,7 +168,19 @@ pub fn main() -> u8 {
                     match pen_event_msg(pi) {
                         .Some(m) => {
                             let previous_panel = app.panel
+                            let down_t = match m {
+                                .Down { t, .. } => t,
+                                _ => 0u64
+                            }
                             app.handle(m)
+                            if down_t != 0u64 && timing.started {
+                                let tool = if app.doc.tool() is .Eraser { TIMING_TOOL_ERASER } else { TIMING_TOOL_PEN }
+                                match timing.contact(down_t, TIMING_INPUT_PEN, tool) {
+                                    .Some(s) => log_timing_sample(s, ui.WindowHost.now_ns()),
+                                    .None => {}
+                                }
+                            }
+                            if !app.interactive { timing.cancel() }
                             if previous_panel != app.panel { sync_pen_hud_hit(screen.w, app.interactive, app.panel) }
                         }
                         .None => {}
@@ -234,7 +250,37 @@ pub fn main() -> u8 {
                             }
                         } else {
                             let previous_panel = app.panel
+                            let was_interactive = app.interactive
+                            let mode_trigger = match msg {
+                                .ToggleModeHotkey { id } => if id == HOTKEY_TOGGLE {
+                                    TIMING_TRIGGER_ALT_Z
+                                } else if id == HOTKEY_TOGGLE_ALT {
+                                    TIMING_TRIGGER_ALT_D
+                                } else {
+                                    0u32
+                                },
+                                _ => 0u32
+                            }
+                            let down_t = match msg {
+                                .Down { t, .. } => t,
+                                _ => 0u64
+                            }
                             app.handle(move msg)
+                            if mode_trigger != 0u32 {
+                                if !was_interactive && app.interactive {
+                                    timing.begin(mode_trigger, ui.WindowHost.now_ns())
+                                } else {
+                                    timing.cancel()
+                                }
+                            }
+                            if down_t != 0u64 && timing.started {
+                                let tool = if app.doc.tool() is .Eraser { TIMING_TOOL_ERASER } else { TIMING_TOOL_PEN }
+                                match timing.contact(down_t, TIMING_INPUT_MOUSE, tool) {
+                                    .Some(s) => log_timing_sample(s, ui.WindowHost.now_ns()),
+                                    .None => {}
+                                }
+                            }
+                            if !app.interactive { timing.cancel() }
                             let brush = app.doc.brush_code()
                             if brush != saved_brush && OverlayWin.save_brush(brush) != 0i32 {
                                 saved_brush = brush

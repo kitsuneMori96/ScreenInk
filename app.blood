@@ -48,6 +48,9 @@ pub struct PenMods {
 @derive(Copy, Eq, Show)
 pub enum Msg {
     ToggleMode
+    /// Global mode hotkey (`id` is its Win32 hotkey id); behaves like `ToggleMode` and also
+    /// provides the trigger timestamp for first-stroke latency logging.
+    ToggleModeHotkey { id: u32 }
     ToggleGrab
     TogglePaper
     TogglePanel { panel: HudPanel }
@@ -119,11 +122,22 @@ pub fn App.needs_page_watch(a: App) -> bool {
     false
 }
 
+priv fn App.toggle_mode(mut a: App) {
+    a.grab = false
+    a.motion = Motion {}
+    a.paper.stop()
+    a.paper.visible = false
+    a.paper.active = false
+    a.panel = .Closed
+    a.interactive = !a.interactive
+    a.doc.pointer_up()
+}
+
 /// Pure state transition: every user-visible state change flows through here so it can be
 /// unit-tested without a window host. Platform side effects (toggling click-through, swapping
 /// shortcut registrations) are derived from the resulting state by the main loop.
 pub fn App.handle(mut a: App, move msg: Msg) {
-    if msg is .Pen || msg is .Eraser || msg is .Color { .. } || msg is .Size { .. } || msg is .SizeSmaller || msg is .SizeLarger || msg is .ToggleMode || msg is .TogglePaper {
+    if msg is .Pen || msg is .Eraser || msg is .Color { .. } || msg is .Size { .. } || msg is .SizeSmaller || msg is .SizeLarger || msg is .ToggleMode || msg is .ToggleModeHotkey { .. } || msg is .TogglePaper {
         a.doc.set_pen_eraser(false)
         a.paper.doc.set_pen_eraser(false)
     }
@@ -151,16 +165,8 @@ pub fn App.handle(mut a: App, move msg: Msg) {
             a.panel = .Closed
             a.grab = !a.grab
         }
-        .ToggleMode => {
-            a.grab = false
-            a.motion = Motion {}
-            a.paper.stop()
-            a.paper.visible = false
-            a.paper.active = false
-            a.panel = .Closed
-            a.interactive = !a.interactive
-            a.doc.pointer_up()
-        }
+        .ToggleMode => { a.toggle_mode() }
+        .ToggleModeHotkey { .. } => { a.toggle_mode() }
         .Clear => {
             a.motion = Motion {}
             a.paper.stop()

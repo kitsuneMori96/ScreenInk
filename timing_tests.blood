@@ -1,0 +1,49 @@
+namespace screenink
+
+test "timing ignores contacts before a mode hotkey and after cancellation" {
+    let s = InputTiming {}
+    assert s.contact(5_000_000u64, TIMING_INPUT_PEN, TIMING_TOOL_PEN) is .None
+    s.begin(TIMING_TRIGGER_ALT_Z, 1_000_000u64)
+    s.cancel()
+    assert !s.started
+    assert s.contact(5_000_000u64, TIMING_INPUT_PEN, TIMING_TOOL_PEN) is .None
+}
+
+test "timing reports hotkey, style apply and contact offsets once" {
+    let s = InputTiming {}
+    s.begin(TIMING_TRIGGER_ALT_Z, 10_000_000u64)
+    // Only the first style application counts; later updates are ignored.
+    s.applied_at(12_000_000u64)
+    s.applied_at(30_000_000u64)
+    let sample = s.contact(25_500_000u64, TIMING_INPUT_PEN, TIMING_TOOL_PEN)
+    assert sample is .Some(v) && v.trigger == TIMING_TRIGGER_ALT_Z
+        && v.input == TIMING_INPUT_PEN && v.tool == TIMING_TOOL_PEN
+        && v.key_apply_us == 2_000u32 && v.key_down_us == 15_500u32
+        && v.apply_down_us == 13_500u32
+    assert !s.started
+    assert s.contact(40_000_000u64, TIMING_INPUT_PEN, TIMING_TOOL_PEN) is .None
+}
+
+test "timing spans the Alt+D fallback and mouse eraser" {
+    let s = InputTiming {}
+    s.begin(TIMING_TRIGGER_ALT_D, 1_000_000_000u64)
+    let sample = s.contact(1_004_250_000u64, TIMING_INPUT_MOUSE, TIMING_TOOL_ERASER)
+    assert sample is .Some(v) && v.trigger == TIMING_TRIGGER_ALT_D
+        && v.input == TIMING_INPUT_MOUSE && v.tool == TIMING_TOOL_ERASER
+        && v.key_apply_us == 0u32 && v.key_down_us == 4_250u32
+        && v.apply_down_us == 0u32
+}
+
+test "timing converts uptime nanoseconds to saturating milliseconds" {
+    assert uptime_ms(0u64) == 0u32
+    assert uptime_ms(1_999_999u64) == 1u32
+    assert uptime_ms(5_000_000_000_000_000u64) == 4_294_967_295u32
+}
+
+test "mode hotkey behaves like ToggleMode" {
+    let a = App.new()
+    a.handle(.ToggleModeHotkey { id: HOTKEY_TOGGLE })
+    assert a.interactive
+    a.handle(.ToggleModeHotkey { id: HOTKEY_TOGGLE_ALT })
+    assert !a.interactive
+}

@@ -1,0 +1,90 @@
+namespace screenink
+
+// Low-overhead instrumentation for real-world `Alt+Z` -> first-stroke latency. The state machine
+// is pure and unit-tested; the Win32 shim appends one plain-text line per completed sample to
+// `%LOCALAPPDATA%\ScreenInk\input-timing.log`. No coordinates, page titles or ink are logged.
+
+extern service TimingWin {
+    fn log(trigger: u32, input: u32, tool: u32, key_apply_us: u32, key_down_us: u32, apply_down_us: u32, uptime_ms: u32) = "screenink_timing_log"
+}
+
+pub const TIMING_TRIGGER_ALT_Z: u32 = 1u32
+pub const TIMING_TRIGGER_ALT_D: u32 = 2u32
+pub const TIMING_INPUT_PEN: u32 = 1u32
+pub const TIMING_INPUT_MOUSE: u32 = 2u32
+pub const TIMING_TOOL_PEN: u32 = 1u32
+pub const TIMING_TOOL_ERASER: u32 = 2u32
+
+@derive(Copy, Eq, Show)
+pub struct TimingSample {
+    pub trigger: u32
+    pub input: u32
+    pub tool: u32
+    pub key_apply_us: u32
+    pub key_down_us: u32
+    pub apply_down_us: u32
+}
+
+@derive(Copy, Eq, Show)
+pub struct InputTiming {
+    pub started: bool = false
+    pub trigger: u32 = 0u32
+    pub start_ns: u64 = 0u64
+    pub applied: bool = false
+    pub applied_ns: u64 = 0u64
+}
+
+priv fn elapsed_us(later: u64, earlier: u64) -> u32 {
+    if later <= earlier { return 0u32 }
+    let us = (later - earlier) / 1000u64
+    if us > 4_294_967_295u64 { 4_294_967_295u32 } else { us.to_u32() }
+}
+
+/// Starts waiting for the first real contact after a mode hotkey enters drawing mode.
+pub fn InputTiming.begin(mut s: InputTiming, trigger: u32, t: u64) {
+    s.started = true
+    s.trigger = trigger
+    s.start_ns = t
+    s.applied = false
+    s.applied_ns = 0u64
+}
+
+/// Marks when the click-through style change was actually applied to the overlay.
+pub fn InputTiming.applied_at(mut s: InputTiming, t: u64) {
+    if s.started && !s.applied {
+        s.applied = true
+        s.applied_ns = t
+    }
+}
+
+pub fn InputTiming.cancel(mut s: InputTiming) {
+    s.started = false
+    s.trigger = 0u32
+    s.start_ns = 0u64
+    s.applied = false
+    s.applied_ns = 0u64
+}
+
+/// Completes the sample at the contact's own timestamp (QPC nanoseconds when available).
+pub fn InputTiming.contact(mut s: InputTiming, event_ns: u64, input: u32, tool: u32) -> Option<TimingSample> {
+    if !s.started { return .None }
+    let sample = TimingSample {
+        trigger: s.trigger,
+        input,
+        tool,
+        key_apply_us: if s.applied { elapsed_us(s.applied_ns, s.start_ns) } else { 0u32 },
+        key_down_us: elapsed_us(event_ns, s.start_ns),
+        apply_down_us: if s.applied { elapsed_us(event_ns, s.applied_ns) } else { 0u32 },
+    }
+    s.cancel()
+    .Some(sample)
+}
+
+pub fn uptime_ms(uptime_ns: u64) -> u32 {
+    let ms = uptime_ns / 1_000_000u64
+    if ms > 4_294_967_295u64 { 4_294_967_295u32 } else { ms.to_u32() }
+}
+
+pub fn log_timing_sample(s: TimingSample, uptime_ns: u64) needs { TimingWin } {
+    TimingWin.log(s.trigger, s.input, s.tool, s.key_apply_us, s.key_down_us, s.apply_down_us, uptime_ms(uptime_ns))
+}

@@ -5,7 +5,7 @@ ScreenInk 还处在早期阶段，目标是小而清晰：领域规则可单测�
 ## 开发环境
 
 - Windows 10/11 x64，PowerShell 7（`pwsh`）
-- [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22)（`package.blood` 已用 `toolchain` 固定）
+- [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25)（根目录 `workspace.blood` 已用 `toolchain` 固定）
 - LLVM/Clang 16+（`BLOOD_CC` 指向 `clang.exe`）
 - Visual Studio Build Tools，勾选「使用 C++ 的桌面开发」
 
@@ -89,7 +89,7 @@ pwsh -NoProfile -File scripts/build.ps1 -Task build -Dev   # -O0 且保留 dbg �
 - 用户可见行为变化：更新 `README.md`（功能、快捷键表、已知限制）。
 - 设计或边界变化：更新 `docs/ARCHITECTURE.md` 的模块说明与决策记录。
 - 完成路线图条目：在 `CHANGELOG.md` 的 `Unreleased` 下记录，并更新 `docs/ROADMAP.md` 勾选状态。
-- Blood 版本升级：更新 `package.blood` 的 `toolchain`、`package.lock`、README 与 AGENTS 中的版本描述，并在 CHANGELOG 记录。
+- Blood 版本升级：更新根 `workspace.blood` 的 `toolchain`、`package.blood` 的依赖与 `package.lock`、README 与 AGENTS 中的版本描述，并在 CHANGELOG 记录。
 
 ## 提交前检查清单
 
