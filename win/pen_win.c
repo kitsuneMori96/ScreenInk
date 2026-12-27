@@ -12,7 +12,7 @@
 //                              briefly: a later pressure rise replays it as a real stroke, while
 //                              an 80ms hold that moves >= 6 logical px is promoted to a canvas
 //                              pan (anchor at the initial contact). Drivers exposing
-//                              THIRDBUTTON pan immediately.
+//                              THIRDBUTTON require tip contact for each drag.
 //
 // Contacts that begin inside the HUD capsule are forwarded to `ui` as ordinary left-button mouse
 // messages so toolbar buttons keep working; ink/pan gestures never enter the `ui` inbox, which
@@ -437,7 +437,7 @@ static void pen_process_contact_sample(
             if (!contact) return;
             pen_queue_move(lx, ly, t_ns, -1, PEN_EVENT_PAN);
             *count += 1u;
-        } else if (third) {
+        } else if (third && contact) {
             pen_queue_move(lx, ly, t_ns, -1, PEN_EVENT_PAN);
             *count += 1u;
         }
@@ -520,12 +520,24 @@ static int32_t pen_handle_pointer(HWND hwnd, UINT msg, WPARAM wp) {
         if (g_gesture == PEN_G_INK || g_gesture == PEN_G_PAN) pen_end_gesture(lx, ly, now_ns);
         if (g_gesture == PEN_G_UI) pen_end_ui(hwnd, client);
         pen_pending_clear();
-        if (contact) g_block_tip = true;
-        pen_begin_pan(lx, ly, now_ns, false);
     } else if (pan_up) {
         if (g_gesture == PEN_G_PAN && !g_gesture_pan_contact) pen_end_gesture(lx, ly, now_ns);
         if (contact) g_block_tip = true;
     }
+
+    // A held button arms the grab tool. Each touch gets a fresh anchor, even if the
+    // driver only reports UPDATE when contact resumes. Never replay pre-touch samples.
+    if (third && !contact && g_gesture == PEN_G_PAN) {
+        pen_end_gesture(lx, ly, now_ns);
+    }
+    if (third && msg != WM_POINTERUP) {
+        if (!contact) return 1;
+        if (g_gesture == PEN_G_NONE) {
+            pen_begin_pan(lx, ly, now_ns, false);
+            return 1;
+        }
+    }
+    if (g_block_tip) return 1;
 
     bool restarted = false;
     if (msg != WM_POINTERDOWN && eraser_changed && g_gesture == PEN_G_INK && contact && !third) {
@@ -606,8 +618,6 @@ static int32_t pen_handle_pointer(HWND hwnd, UINT msg, WPARAM wp) {
                 pen_pending_add(lx, ly, now_ns, raw, eraser_flag);
             } else if (contact && !g_block_tip && !third) {
                 pen_begin_ink(lx, ly, now_ns, raw, eraser_flag);
-            } else if (third) {
-                pen_begin_pan(lx, ly, now_ns, false);
             }
             if (g_gesture == PEN_G_NONE && !g_pending) return 1;
         }
