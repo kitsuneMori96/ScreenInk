@@ -183,9 +183,8 @@ priv fn paper_view(mut v: ui.View<Msg>, p: Paper) {
                     hud_line(mut c, edge, 16.0, tip, 4.0, 2.0, hud_icon_muted())
                     hud_line(mut c, edge, p.h - 16.0, tip, p.h - 4.0, 2.0, hud_icon_muted())
                     hud_line(mut c, edge, p.h * 0.5 - 12.0, edge, p.h * 0.5 + 12.0, 2.0, hud_icon_muted())
-                    let bar = if i == 0u64 { 4.0 } else { p.h - 4.0 }
-                    hud_line(mut c, p.w * 0.5 - 12.0, bar, p.w * 0.5 + 12.0, bar, 2.0, hud_icon_muted())
                 }
+                hud_line(mut c, p.w * 0.5 - 12.0, p.h - 4.0, p.w * 0.5 + 12.0, p.h - 4.0, 2.0, hud_icon_muted())
             })
             let pages = p.doc.plan_budget(PAPER_INK_BUDGET)
             for i in 0..pages.len() {

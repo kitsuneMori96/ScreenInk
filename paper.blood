@@ -45,7 +45,7 @@ pub fn Paper.down(mut p: Paper, x: f32, y: f32, t: u64, pressure: Option<f32>, p
     if pen.pan {
         p.grip = .Ink
         p.doc.pan_begin(u, v)
-    } else if v >= PAPER_EDGE && v < PAPER_GRIP && u > p.w * 0.5 - PAPER_GRIP && u < p.w * 0.5 + PAPER_GRIP {
+    } else if v < PAPER_GRIP && u >= p.w * 0.5 - PAPER_GRIP && u <= p.w * 0.5 + PAPER_GRIP {
         p.grip = .Move
         p.dx = u
         p.dy = v

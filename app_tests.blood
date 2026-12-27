@@ -106,6 +106,18 @@ test "A clears both layers even when hidden and undoes together" {
     assert a.doc.stroke_count() == 0u64 && a.paper.doc.stroke_count() == 0u64
 }
 
+test "top edge above move handle moves paper without resizing" {
+    let a = App.new()
+    a.paper = Paper.new(1200.0, 800.0)
+    a.handle(.TogglePaper)
+    let cx = a.paper.x + a.paper.w * 0.5
+    a.handle(.Down { x: cx, y: 100.0, t: 0u64, pressure: .None, pen: no_pen() })
+    a.handle(.Move { x: cx - 60.0, y: 140.0, t: 1u64, pressure: .None, pen: no_pen() })
+    a.handle(.Up)
+    assert a.paper.x == 584.0 && a.paper.y == 140.0
+    assert a.paper.w == 540.0 && a.paper.h == 600.0
+}
+
 test "paper owns a crossing stroke and moving its grip preserves local ink" {
     let a = App.new()
     a.paper = Paper.new(1200.0, 800.0)
