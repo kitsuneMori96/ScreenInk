@@ -52,8 +52,6 @@ pub fn main() -> u8 {
 
             r.sh.clear()
             r.sh.window_with(Win {}, WINDOW_TITLE, overlay_spec())
-            // Sample the foreground page periodically; `PageTick` is resolved in `.On`.
-            r.sh.every("page-watch", std.time.millis(PAGE_POLL_MS), Msg.PageTick)
             r.reconcile_windows()
 
             // The first turn attaches global hotkeys, the pen pressure subclass, the icon and the
@@ -169,6 +167,14 @@ pub fn main() -> u8 {
             }
             if new_host { attach_tray(app.interactive, hot_mask) }
 
+            // Decide after tray commands, input and registration attempts for this turn.
+            let watch_page = app.needs_page_watch()
+            if watch_page {
+                r.sh.every("page-watch", std.time.millis(PAGE_POLL_MS), Msg.PageTick)
+            } else if hot_mask != HOTKEY_MASK_ALL {
+                // Wake only for retry; no foreground query in blank standby.
+                r.sh.every("hotkey-retry", std.time.nanos(HOTKEY_RETRY_NS), Msg.PageTick)
+            }
             let pump = r.begin_pre_shell()
             loop {
                 match move pump {
@@ -196,7 +202,7 @@ pub fn main() -> u8 {
                         let sink = r.begin_on_any(slot)
                         let before_page = app.page
                         if msg is .PageTick {
-                            let id = current_page_id(app.hot_handle)
+                            let id = if watch_page { current_page_id(app.hot_handle) } else { 0u64 }
                             if id != 0u64 {
                                 app.handle(.Context { id })
                             }

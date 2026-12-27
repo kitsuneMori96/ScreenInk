@@ -111,9 +111,7 @@ pub const VK_OEM_4: u64 = 0xDBu64 // [
 pub const VK_OEM_6: u64 = 0xDDu64 // ]
 pub const VK_ESCAPE: u64 = 0x1Bu64
 
-/// How often (nanoseconds) the main loop retries global / drawing-mode hotkeys that could not be
-/// registered yet, for example while a previous ScreenInk instance is still showing its exit
-/// balloon and holding `Alt+Z`, or another app temporarily owns a combo.
+/// Retry missing registrations even when no page watcher wakes the runner.
 pub const HOTKEY_RETRY_NS: u64 = 1_000_000_000u64
 
 /// How often (milliseconds) the overlay samples the foreground window/title to decide which

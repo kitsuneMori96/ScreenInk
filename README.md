@@ -1,5 +1,7 @@
 # ScreenInk
 
+穿透待命时，所有页面都没有笔迹就暂停页面轮询。只要有一页留有笔迹，切回该页仍会自动显示批注。
+
 <img src="assets/screenink-256.png" width="112" alt="ScreenInk 图标">
 
 用 [Blood](https://github.com/anomalyco/blood) 开发的 Windows 屏幕批注工具：按全局热键呼出全屏透明覆盖层，直接在网课 / PPT / 任意窗口上书写标注，切回穿透后鼠标照常操作底层应用。

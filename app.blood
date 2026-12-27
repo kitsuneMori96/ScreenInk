@@ -68,6 +68,15 @@ pub fn App.new() -> App {
     App { doc: InkDoc.new() }
 }
 
+/// A foreground change can reveal ink even if the current page is blank.
+pub fn App.needs_page_watch(a: App) -> bool {
+    if a.interactive || a.doc.strokes.len() > 0u64 { return true }
+    for saved in a.pages {
+        if saved.page.strokes.len() > 0u64 { return true }
+    }
+    false
+}
+
 /// Pure state transition: every user-visible state change flows through here so it can be
 /// unit-tested without a window host. Platform side effects (toggling click-through, swapping
 /// shortcut registrations) are derived from the resulting state by the main loop.

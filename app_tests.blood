@@ -26,6 +26,25 @@ priv fn approx_app(got: f32, want: f32) -> bool {
     d < 0.0001 && d > -0.0001
 }
 
+test "blank standby sleeps but drawing and ink on other pages require page tracking" {
+    let a = App.new()
+    a.handle(.Context { id: 1u64 })
+    assert !a.needs_page_watch()
+    a.handle(.ToggleMode)
+    assert a.needs_page_watch()
+    add_dot(mut a, 10.0, 20.0)
+    a.handle(.ToggleMode)
+    assert a.needs_page_watch()
+    a.handle(.Context { id: 2u64 })
+    assert a.needs_page_watch()
+    a.handle(.Context { id: 1u64 })
+    assert a.doc.strokes.len() == 1u64
+    a.handle(.Clear)
+    assert !a.needs_page_watch()
+    a.handle(.Undo)
+    assert a.needs_page_watch()
+}
+
 test "app starts in pass-through with an empty document" {
     let a = App.new()
     assert !a.interactive
