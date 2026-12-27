@@ -18,6 +18,17 @@ pwsh -NoProfile -File scripts/build.ps1 -Task lint   # 只 lint 本仓库的 .bl
 pwsh -NoProfile -File scripts/build.ps1 -Task build -Dev   # -O0 且保留 dbg 输出
 ```
 
+日常开发建议在同一个 PowerShell 7.3+ 会话里直接调用脚本。首次测试或构建会导入 MSVC 环境，后续调用复用它。按改动选择命令：
+
+```powershell
+./scripts/build.ps1 -Task check                    # 快速检查 Blood 代码
+./scripts/build.ps1 -Task test -TestFilter paper   # 按名称子串筛选，核对 picked 数量
+./scripts/build.ps1 -Task pen                      # 直接用 Clang 编译并运行无窗口笔输入回归
+./scripts/build.ps1 -Task quick                    # 生成 $env:TEMP\ScreenInk-dev.exe
+```
+
+`quick` 使用 `--dev`，省略 GUI 子系统修改和图标嵌入，启动时可能显示控制台。验证托盘图标和发布行为请使用 `build`。多个工作区并行时请用 `-OutFile` 分开输出。`[time]` 分别记录环境准备、Blood 命令和脚本总耗时。
+
 - 提交前必须跑通 `scripts/build.ps1`（四项全过）。
 - 临时文件、日志、截图只写到系统临时目录，不提交到仓库。
 - 不要直接修改 `.blood/pkgs/` 里的依赖缓存；需要改 `ui` 行为时按 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 的扩展点处理，并先记录决策。

@@ -14,13 +14,18 @@
       MSVC:   existing INCLUDE/LIB, vswhere, well-known Build Tools / Visual Studio paths
 
 .PARAMETER Task
-    all (default), check, test, lint, build, or run. `all` = check, test, lint, build.
+    all (default), check, test, pen, lint, build, or run. `all` = check, test, lint, build.
+    pen compiles and runs only the native pen regression with Clang.
+    quick builds a dev executable without GUI subsystem or icon processing.
 
 .PARAMETER Dev
     Build with `--dev` (-O0, keeps dbg output). Applies to build/run.
 
 .PARAMETER OutFile
-    Output executable for build/run. Defaults to <repo>\screenink.exe.
+    Build output. The quick task defaults to a separate executable in the system temp directory.
+
+.PARAMETER TestFilter
+    Blood test name substring. Only valid with -Task test.
 
 .EXAMPLE
     pwsh -NoProfile -File scripts/build.ps1
@@ -28,15 +33,18 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('all', 'check', 'test', 'lint', 'build', 'run')]
+    [ValidateSet('all', 'check', 'test', 'pen', 'lint', 'build', 'quick', 'run')]
     [string]$Task = 'all',
     [string]$Blood = '',
     [string]$OutFile = '',
-    [switch]$Dev
+    [switch]$Dev,
+    [ValidateNotNullOrEmpty()][string]$TestFilter
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$clock = [Diagnostics.Stopwatch]::StartNew()
+if ($TestFilter -and $Task -ne 'test') { throw '-TestFilter requires -Task test' }
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -62,11 +70,13 @@ $bloodCandidates = @(
     $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.blood\bin\blood.exe' })
 )
 $bloodExe = Find-Executable -Candidates $bloodCandidates -Label 'blood.exe'
-if (-not $bloodExe) {
+if (-not $bloodExe -and $Task -ne 'pen') {
     throw 'Blood was not found. Install Blood 0.0.22 and put its bin directory on PATH, or pass -Blood <path-to-blood.exe>.'
 }
-$bloodDir = Split-Path -Parent $bloodExe
-if (($env:PATH -split ';') -notcontains $bloodDir) { $env:PATH = "$bloodDir;$env:PATH" }
+if ($bloodExe) {
+    $bloodDir = Split-Path -Parent $bloodExe
+    if (($env:PATH -split ';') -notcontains $bloodDir) { $env:PATH = "$bloodDir;$env:PATH" }
+}
 
 # --- Clang (BLOOD_CC) ---------------------------------------------------------------------------
 $clangCandidates = @(
@@ -83,7 +93,7 @@ $env:BLOOD_CC = $clangExe
 if (($env:PATH -split ';') -notcontains $clangDir) { $env:PATH = "$clangDir;$env:PATH" }
 
 # --- MSVC environment (needed when linking the ui package C shell) -------------------------------
-if (-not ($env:INCLUDE -and $env:LIB)) {
+if ($Task -notin 'check','lint','pen' -and -not ($env:INCLUDE -and $env:LIB)) {
     $vcvarsCandidates = New-Object System.Collections.Generic.List[string]
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
@@ -121,7 +131,9 @@ if (-not ($env:INCLUDE -and $env:LIB)) {
 function Invoke-Blood {
     param([string[]]$Arguments)
     Write-Host "> blood $($Arguments -join ' ')"
+    $timer = [Diagnostics.Stopwatch]::StartNew()
     & $bloodExe @Arguments
+    Write-Host ('[time] {0}: {1:N3}s' -f $Arguments[0], $timer.Elapsed.TotalSeconds)
     if ($LASTEXITCODE -ne 0) {
         throw "blood $($Arguments[0]) failed with exit code $LASTEXITCODE"
     }
@@ -137,7 +149,7 @@ function Invoke-ProjectLint {
 # Blood has no manifest field for a Windows icon resource, so after linking we embed
 # `assets/screenink.ico` with the Win32 resource-update API: each image becomes RT_ICON
 # (id 1..N) and the directory becomes RT_GROUP_ICON (id 101, the id `win/icon_win.c` loads).
-if (-not ('ScreenInkExeIcon' -as [type])) {
+if ($Task -in 'all','build' -and -not ('ScreenInkExeIcon' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
 using System.IO;
@@ -250,15 +262,38 @@ function Set-GuiSubsystem {
     } finally { $fs.Dispose() }
 }
 
+if ($Task -eq 'quick') {
+    $Dev = $true
+    if (-not $OutFile) { $OutFile = Join-Path ([IO.Path]::GetTempPath()) 'ScreenInk-dev.exe' }
+}
 if (-not $OutFile) { $OutFile = Join-Path $repoRoot 'screenink.exe' }
 
 # Blood's default x64 output uses AVX, unavailable on the Surface Go 4415Y.
 if (-not $env:BLOOD_CPU) { $env:BLOOD_CPU = 'generic' }
 Write-Host "Blood CPU: $env:BLOOD_CPU"
-$tasks = if ($Task -eq 'all') { @('check', 'test', 'lint', 'build') } else { @($Task) }
+$tasks = if ($Task -eq 'all') { @('check', 'test', 'lint', 'build') } elseif ($Task -eq 'quick') { 'build' } else { $Task }
 Write-Host "Blood: $bloodExe"
 Write-Host "Clang: $clangExe"
 Write-Host "Tasks: $($tasks -join ', ')"
+Write-Host ('[time] setup: {0:N3}s' -f $clock.Elapsed.TotalSeconds)
+
+if ($Task -eq 'pen') {
+    # Clang discovers the Windows SDK directly for this standalone C test.
+    $tmp = [IO.Directory]::CreateTempSubdirectory('ScreenInk-')
+    Push-Location -LiteralPath $tmp.FullName
+    try {
+        & $clangExe -std=c11 (Join-Path $repoRoot 'tests/pen_drag.c') -o ScreenInk-pen-test.exe -luser32 -lgdi32
+        if ($LASTEXITCODE) { throw "pen compile failed: $LASTEXITCODE" }
+        & .\ScreenInk-pen-test.exe
+        if ($LASTEXITCODE) { throw "pen regression failed: $LASTEXITCODE" }
+    } finally {
+        Remove-Item -LiteralPath '.\ScreenInk-pen-test.exe' -ErrorAction SilentlyContinue
+        Pop-Location
+        $tmp.Delete()
+    }
+    Write-Host ('OK: pen ({0:N3}s)' -f $clock.Elapsed.TotalSeconds)
+    return
+}
 
 # Fresh clones have no .blood package cache; package.lock requires provenance receipts, so
 # fetch dependencies once before the first check/test/build.
@@ -269,12 +304,17 @@ if (-not (Test-Path -LiteralPath (Join-Path $repoRoot '.blood'))) {
 foreach ($t in $tasks) {
     switch ($t) {
         'check' { Invoke-Blood -Arguments @('check') }
-        'test'  { Invoke-Blood -Arguments @('test') }
+        'test'  {
+            $testArgs = @('test')
+            if ($TestFilter) { $testArgs += @('-k', $TestFilter) }
+            Invoke-Blood -Arguments $testArgs
+        }
         'lint'  { Invoke-ProjectLint }
         'build' {
             $buildArgs = @('build', 'screenink.main', '-o', $OutFile)
             if ($Dev) { $buildArgs = @('build', 'screenink.main', '--dev', '-o', $OutFile) }
             Invoke-Blood -Arguments $buildArgs
+            if ($Task -eq 'quick') { continue }
             Set-GuiSubsystem -ExePath $OutFile
             $ico = Join-Path $repoRoot 'assets\screenink.ico'
             if (Test-Path -LiteralPath $ico -PathType Leaf) {
@@ -289,4 +329,5 @@ foreach ($t in $tasks) {
     }
 }
 
+Write-Host ('[time] total: {0:N3}s' -f $clock.Elapsed.TotalSeconds)
 Write-Host "OK: $($tasks -join ', ')"
