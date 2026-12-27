@@ -21,6 +21,16 @@ priv fn sync_pen_hud_hit(width: f32, interactive: bool, panel: HudPanel) needs {
     }
 }
 
+priv fn sync_cursor(a: App) needs { PenWin } {
+    let pan = a.doc.is_panning() || a.paper.doc.is_panning()
+    PenWin.cursor(if a.interactive { 1i32 } else { 0i32 },
+        if a.grab && !a.doc.is_pen_eraser_held() { 1i32 } else { 0i32 },
+        if a.doc.tool() is .Eraser { 1i32 } else { 0i32 },
+        if pan { 1i32 } else { 0i32 }, a.paper.x, a.paper.y,
+        if a.paper.visible { a.paper.w } else { 0.0 }, a.paper.h,
+        PAPER_GRIP, PAPER_EDGE, ERASER_RADIUS)
+}
+
 /// Process entry point. Returns 0 on a normal close, 2 if the overlay could not be opened.
 pub fn main() -> u8 {
     provide { ui.WindowHost, PenWin, IconWin, TrayWin, PageWin, ShortcutWin, OverlayWin } {
@@ -165,6 +175,7 @@ pub fn main() -> u8 {
                 r.invalidate(Win {})
             }
 
+            sync_cursor(app)
             if !opened {
                 if !r.is_open(Win {}) {
                     failed = 1i32
@@ -208,6 +219,7 @@ pub fn main() -> u8 {
                             draw(app, screen, mut lw.session.scene.draft)
                         }
                         pump = r.after_draw()
+                        sync_cursor(app)
                     }
                     .On { slot, msg } => {
                         let sink = r.begin_on_any(slot)

@@ -172,6 +172,8 @@ static bool pen_in_hud(float lx, float ly) {
         && ly >= g_hud_y0 && ly <= g_hud_y1;
 }
 
+#include "cursor_win.h"
+
 static uint64_t pen_qpc_frequency(void) {
     if (g_qpc_freq == 0ULL) {
         LARGE_INTEGER freq;
@@ -365,6 +367,9 @@ static int32_t pen_handle_pointer(HWND hwnd, UINT msg, WPARAM wp) {
     uint32_t eraser_flag = eraser_now ? PEN_EVENT_ERASER : 0u;
 
     POINT client = pen_client_pt(hwnd, info.pointerInfo.ptPixelLocation);
+    cursor_pen=true;
+    if (!contact) cursor_lock=-1;
+    cursor_at(client, contact && (msg==WM_POINTERDOWN || !g_tip_contact) && !third && raw!=0);
     float lx;
     float ly;
     pen_logical_from_client(client, &lx, &ly);
@@ -507,6 +512,19 @@ static int32_t pen_handle_pointer(HWND hwnd, UINT msg, WPARAM wp) {
 }
 
 static LRESULT CALLBACK pen_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg==WM_NCDESTROY || msg==WM_DPICHANGED) cursor_release();
+    if (msg==WM_POINTERLEAVE || (msg==WM_MOUSELEAVE && !cursor_pen)) {
+        cursor_known=false;
+        cursor_pen=false;
+        cursor_hide_popup();
+    }
+    if (msg==WM_CAPTURECHANGED || msg==WM_POINTERCAPTURECHANGED || msg==WM_CANCELMODE) cursor_lock=-1;
+    if (cursor_state.enabled && msg==WM_SETCURSOR && LOWORD(lp)==HTCLIENT) {
+        POINT pt;
+        if (cursor_pen && cursor_known) cursor_at(cursor_pt,false);
+        else if (GetCursorPos(&pt) && ScreenToClient(hwnd,&pt)) cursor_at(pt,false);
+        return TRUE;
+    }
     if (msg == WM_POINTERDOWN || msg == WM_POINTERUPDATE || msg == WM_POINTERUP) {
         int32_t result = pen_handle_pointer(hwnd, msg, wp);
         pen_flush_wake();
@@ -519,6 +537,12 @@ static LRESULT CALLBACK pen_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         return 0;
     }
 
+    if (msg==WM_MOUSEMOVE || msg==WM_LBUTTONDOWN || msg==WM_LBUTTONUP) {
+        if (g_gesture!=PEN_G_UI && (GetMessageExtraInfo() & 0xffffff00u)!=0xff515700u) cursor_pen=false;
+        POINT pt={(short)LOWORD(lp),(short)HIWORD(lp)};
+        if (msg==WM_LBUTTONUP) cursor_lock=-1;
+        cursor_at(pt,msg==WM_LBUTTONDOWN);
+    }
     WNDPROC prev = g_prev_proc;
     if (prev != NULL) {
         LRESULT result = CallWindowProcW(prev, hwnd, msg, wp, lp);
@@ -562,6 +586,7 @@ int32_t screenink_pen_attach(uint64_t host) {
 }
 
 void screenink_pen_detach(void) {
+    cursor_release();
     if (g_hwnd != NULL && g_prev_proc != NULL && IsWindow(g_hwnd)) {
         (void)SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, (LONG_PTR)g_prev_proc);
     }

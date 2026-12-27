@@ -1,4 +1,4 @@
-// Run from an MSVC developer prompt: cl /std:c11 tests\pen_drag.c user32.lib
+// Run from an MSVC developer prompt: cl /std:c11 tests\pen_drag.c user32.lib gdi32.lib
 #include <stdbool.h>
 #include <assert.h>
 #include <windows.h>
@@ -26,6 +26,25 @@ static void send_sample(UINT msg, bool held, bool touching, int x) {
 }
 
 int main(void) {
+    CursorState state = {1,0,0,0,100,100,400,300,24,9,14};
+    assert(cursor_shape(state,300,100,false)==MOVE_PAPER);
+    assert(cursor_shape(state,200,102,false)==NS);
+    assert(cursor_shape(state,498,300,false)==EW);
+    assert(cursor_shape(state,102,102,false)==NWSE);
+    assert(cursor_shape(state,498,102,false)==NESW);
+    assert(cursor_shape(state,498,398,false)==NWSE);
+    assert(cursor_shape(state,102,398,false)==NESW);
+    assert(cursor_shape(state,500,398,false)==ARROW);
+    state.eraser=1;
+    assert(cursor_shape(state,300,300,false)==RING);
+    state.grab=1;
+    assert(cursor_shape(state,102,102,false)==OPEN_HAND);
+    assert(cursor_shape(state,300,300,true)==ARROW);
+    state.panning=1;
+    assert(cursor_shape(state,300,300,true)==FIST);
+    state.enabled=0;
+    assert(cursor_shape(state,300,300,false)==ARROW);
+
     send_sample(WM_POINTERUPDATE, true, false, 10);
     send_sample(WM_POINTERUPDATE, true, false, 90);
     send_sample(WM_POINTERUPDATE, false, false, 150);

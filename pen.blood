@@ -6,6 +6,7 @@ namespace screenink
 // (0..1024) and decodes side-button flags for the domain layer.
 
 extern service PenWin {
+    fn cursor(enabled: i32, grab: i32, eraser: i32, pan: i32, x: f32, y: f32, w: f32, h: f32, grip: f32, edge: f32, radius: f32) = "screenink_pen_cursor"
     fn attach(host: u64) -> i32 = "screenink_pen_attach"
     fn detach() = "screenink_pen_detach"
     fn set_hud_rect(x0: f32, y0: f32, x1: f32, y1: f32) = "screenink_pen_set_hud_rect"
