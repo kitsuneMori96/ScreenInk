@@ -1,5 +1,24 @@
 namespace screenink
 
+test "grab toggles across separate drags and restores drawing" {
+    let a = App.new()
+    a.handle(.ToggleMode)
+    a.handle(.ToggleGrab)
+    for i in 0..2u64 {
+        a.handle(.Down { x: 30.0, y: 40.0, t: i, pressure: .None, pen: no_pen() })
+        a.handle(.Move { x: 80.0, y: 40.0, t: i + 1u64, pressure: .None, pen: no_pen() })
+        a.handle(.PenLift { t: i + 2u64 })
+    }
+    assert a.grab && a.doc.pan_x() == 100.0 && a.doc.stroke_count() == 0u64
+    a.handle(.ToggleGrab)
+    assert !a.motion.running && !a.grab
+    add_dot(mut a, 120.0, 100.0)
+    assert a.doc.stroke_count() == 1u64
+    a.handle(.ToggleGrab)
+    a.handle(.ToggleMode)
+    assert !a.grab
+}
+
 test "pen flick coasts on paper only, slows down and stops on touch" {
     let a = App.new()
     a.paper = Paper.new(1200.0, 800.0)

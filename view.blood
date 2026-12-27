@@ -296,6 +296,7 @@ priv fn hud(mut v: ui.View<Msg>, app: App, screen: ui.app.Size) {
             defer v.end(move hud_group)
             let tool = app.doc.tool()
             let pen_on = tool is .Pen
+            let grab = app.grab
             let eraser_on = tool is .Eraser
 
             if app.panel is .Brush {
@@ -367,7 +368,19 @@ priv fn hud(mut v: ui.View<Msg>, app: App, screen: ui.app.Size) {
             let size = app.doc.size()
             let stroke = if size is .Thin { 1.0 } else if size is .Medium { 2.0 } else { 4.0 }
             hud_button(mut v, "brush-menu", HUD_BRUSH_W, regular_style, .TogglePanel { panel: .Brush }, false, "画笔设置", |mut c| {
-                if eraser_on {
+                if grab {
+                    let color = hud_accent()
+                    hud_line(mut c, 5.0, 15.0, 25.0, 15.0, 2.0, color)
+                    hud_line(mut c, 15.0, 5.0, 15.0, 25.0, 2.0, color)
+                    for i in 0..2u64 {
+                        let a = 5.0 + i.to_f32() * 20.0
+                        let b = 9.0 + i.to_f32() * 12.0
+                        hud_line(mut c, a, 15.0, b, 11.0, 2.0, color)
+                        hud_line(mut c, a, 15.0, b, 19.0, 2.0, color)
+                        hud_line(mut c, 15.0, a, 11.0, b, 2.0, color)
+                        hud_line(mut c, 15.0, a, 19.0, b, 2.0, color)
+                    }
+                } else if eraser_on {
                     paint_icon_eraser(mut c, 15.0, 15.0, hud_icon())
                 } else {
                     hud_line(mut c, 15.0, 6.0, 15.0, 15.0, 10.0, col)

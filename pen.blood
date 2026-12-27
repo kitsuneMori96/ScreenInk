@@ -27,6 +27,7 @@ pub const PEN_EVENT_PAN: i32 = 2i32
 /// Queued pen event kinds (keep in sync with `PEN_KIND_*` in `win/pen_win.c`).
 pub const PEN_KIND_DOWN: i32 = 1i32
 pub const PEN_KIND_MOVE: i32 = 2i32
+pub const PEN_KIND_TOGGLE: i32 = 4i32
 pub const PEN_KIND_UP: i32 = 3i32
 
 /// Converts the raw shim result into normalized pressure `0.0..=1.0`. Negative values mean

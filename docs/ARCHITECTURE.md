@@ -126,8 +126,8 @@ HUD 按钮（鼠标或笔点按转发）───────────┤    
   - 事件队列：`PenEvent { kind, flags, raw, x, y, t_ns }` 写入 512 项环形队列（满时丢最旧样本），`kind` 为 `PEN_KIND_DOWN/MOVE/UP`；每入队一批后调用 `ui_win_post_wake(host)` 唤醒 `Runner`（`wake_dirty` 合并为一次）。Blood 侧通过标量 FFI `queue_len/kind/time/x/y/pressure/flags/consume` 读取并批量消费；`pen.blood` 把原始压力归一化到 `0.0..=1.0`（负值为 `None`），并解码侧键位到 `PenMods`。每个样本携带自身压力与侧键标志，不再按时间戳与 `InputEvent.time_ns` 匹配，因此不受 `ui` 鼠标 inbox 合并与 2ms 容差限制。
   - 历史回放：每次 `WM_POINTERUPDATE` 调用 `GetPointerPenInfoHistory`（返回最新在前的逆序数组），倒序（旧→新）逐点入队，笔尖手势只回放 `INCONTACT` 且非倒置的样本；历史样本的 QPC `PerformanceCount` 用 `pen_history_time_ns` 换算到 `blood_ui_now_ns()` 的单调纳秒域。若本帧没有可回放的历史点或仍处于零压力待分类态，则补喂当前样本，避免压力上升晚一帧或零压平移阈值延迟。
   - 侧键与临时橡皮：`SECONDBUTTON`（或驱动只上报 `PEN_FLAG_BARREL` / `PEN_FLAG_ERASER` 且没有 `THIRDBUTTON`）置 `PEN_EVENT_ERASER`；侧键状态变化时结束当前笔迹并按新标志重启一笔，保留 `eraser` 标志直到抬笔；`WM_POINTERUP` 只有在擦除侧键曾按住时才补发一条无压 `MOVE` 让 `App` 及时清除临时橡皮（普通点按不产生多余事件/重绘）。
-  - 双侧键平移：`THIRDBUTTON` 按住时仅在接触期间平移，抬笔结束、再接触重新定位。接触中松键则屏蔽至抬笔，避免意外落墨。合并历史只接受带侧键且接触的样本。无窗口回归测试见 `tests/pen_drag.c`。
-  - 零压力持续 80ms 且位移达 6 逻辑像素仅准备抓手，后续正压点才是平移起点，零压轨迹不回放。`Motion` 按样本时间估计速度，抬笔后在滑行期间按需注册 16ms 定时器，按实际间隔衰减。
+  - `THIRDBUTTON` 上升沿或画布内全程零压接触结束时发送 `ToggleGrab`。`App.grab` 跨抬笔保留，落笔时决定平移或书写，临时橡皮优先。抓手状态不写入画笔偏好。
+  - `Motion` 按样本时间估计速度，抬笔后在滑行期间按需注册 16ms 定时器，按实际间隔衰减。
   - `OverlayWin` 在 HKCU\Software\ScreenInk 的 Brush DWORD 保存调色板索引、粗细与手动工具；启动时校验恢复，偏好变更时写入。
   - HUD 转发：`pen_in_hud(lx, ly)` 用 `main.blood` 下发的 `hud_bounds()` 矩形判断。**起始于 HUD 内**的笔接触走 `PEN_G_UI` 状态机，用 `SendMessageW` 同步转发为 `WM_LBUTTONDOWN` / `WM_MOUSEMOVE(MK_LBUTTON)` / `WM_LBUTTONUP`，给 `ui` 的按钮点击与按下态；笔悬停移动只在位于 HUD 内（以及离开 HUD 的第一条）时转发为无按键 `WM_MOUSEMOVE`，让 HUD 悬停反馈工作。笔迹/平移手势从不进入 `ui` inbox，避免移动合并与逐事件探测绘制；笔接触或手势活动期间系统在物理光标处补发的无 `MK_LBUTTON` `WM_MOUSEMOVE` 被垫片吞掉。
   - 对 `PT_TOUCH`：吞掉消息，防止 Win32 把触摸提升为鼠标输入（手掌误触）；其他指针类型透传。
@@ -164,7 +164,7 @@ HUD 按钮（鼠标或笔点按转发）───────────┤    
 当前垫片已处理主笔尖压感/历史回放、第一侧键临时橡皮与第二侧键平移；笔尾橡皮（倒置笔尖）、倾斜/旋转（`POINTER_PEN_INFO` 的 `penMask` 相应位）、可配置压力曲线与灵敏度、真实数位板侧键上报适配还没做。扩展时：
 
 - 新指针语义（例如笔尾擦除）先在 `win/pen_win.c` 里识别并合成对应鼠标消息；笔尾橡皮可复用 `eraser` 标志或增加新的 `PEN_EVENT_*` 位，再由 `input.blood`/`Msg` 决定语义；领域规则仍留在 `ink.blood`（例如 `erase_at`）。
-- 侧键映射集中在 `win/pen_win.c` 的 `eraser_now`、`pan_down`/`pan_up` 与零压力状态机（`PEN_PAN_ZERO_PRESSURE_NS` / `PEN_PAN_START_DISTANCE`）；若实机驱动用其它位上报第二侧键（或只报单一 barrel 位无法区分），需要按实测调整这里，或改走 Raw Input/HID 读取物理按键。
+- 侧键映射见 `win/pen_win.c` 的 `eraser_now`、`pan_down` 和 `g_pending`。
 - 压力到笔宽的曲线在 `ink.blood` 的 `pressure_curve` / `smooth_pressure` / `width_for_pressure`；若要做可配置曲线，常量放 `config.blood` 并补 `ink_tests.blood`。
 - 触屏/手写笔的精准触摸（`PT_PEN` 以外的笔类）或 `WM_POINTER` 捕获（`SetPointerCapture`）目前未使用；若将来窗口被重新创建（例如做多显示器），需要重新 `attach_pen`，并处理 `WM_NCDESTROY`。
 

@@ -7,8 +7,6 @@
 //
 //   * pen tip contact       -> queue DOWN / MOVE / UP with raw pressure and timestamp per sample
 //   * first side button     -> ERASER flag (PEN_FLAG_BARREL / SECONDBUTTON / PEN_FLAG_ERASER)
-//   * second button arms a drag; pressure-capable devices must report positive pressure.
-//     A sustained synthetic zero-pressure contact may arm, but never moves the viewport.
 //
 // Contacts that begin inside the HUD capsule are forwarded to `ui` as ordinary left-button mouse
 // messages so toolbar buttons keep working; ink/pan gestures never enter the `ui` inbox, which
@@ -59,25 +57,11 @@ extern uint64_t ui_win_post_wake(uint64_t host);
 #define PEN_KIND_DOWN 1
 #define PEN_KIND_MOVE 2
 #define PEN_KIND_UP 3
+#define PEN_KIND_TOGGLE 4
 
-// Zero-pressure contact classification (see header). Real tip contacts report pressure on a
-// nearby pointer sample, while the second side button keeps pressure at 0 for its whole click
-// or held drag. Waiting `PEN_PAN_ZERO_PRESSURE_NS` and then requiring a small drag distance
-// separates pan from a click and avoids nudging the canvas on button taps.
-#define PEN_PAN_ZERO_PRESSURE_NS 80000000ull
-#define PEN_PAN_START_DISTANCE 6.0f
-// Pending points are only buffered until classification (80ms at ~300Hz is ~24 samples).
-#define PEN_PENDING_CAP 64u
 // Lossless event queue drained by the Blood main loop once per frame.
 #define PEN_QUEUE_CAP 512u
 
-typedef struct PenPendingPoint {
-    float x;
-    float y;
-    uint64_t t_ns;
-    int32_t raw; // -1 when the sample has no pressure, else 0..PEN_PRESSURE_MAX
-    uint32_t flags;
-} PenPendingPoint;
 
 typedef struct PenEvent {
     uint8_t kind; // PEN_KIND_DOWN / MOVE / UP
@@ -91,7 +75,6 @@ typedef struct PenEvent {
 typedef enum PenGesture {
     PEN_G_NONE = 0,
     PEN_G_INK = 1,
-    PEN_G_PAN = 2,
     PEN_G_UI = 3,
 } PenGesture;
 
@@ -116,20 +99,15 @@ static float g_hud_y1;
 // Pointer gesture state.
 static PenGesture g_gesture;
 static uint32_t g_gesture_flags;     // eraser flag at the start of an ink gesture
-static bool g_gesture_pan_contact;   // current pan came from zero-pressure contact
 static bool g_third_held;            // driver-exposed THIRDBUTTON pan button
 static bool g_eraser_held;           // eraser side button currently held
 static bool g_tip_contact;           // pen tip currently touching the digitizer
 static bool g_block_tip;             // ignore tip contact until it lifts (pan started while down)
 static bool g_hover_in_hud;          // last forwarded hover position was inside the HUD
 
-// Contacts whose pressure is still exactly 0 are buffered until pressure rises (genuine tip)
-// or the zero-pressure hold + drag threshold arms a drag awaiting positive pressure.
-static bool g_pressure_grab;
+// Await positive pressure or a complete zero-pressure button click.
+
 static bool g_pending;
-static uint64_t g_pending_since_ns;
-static PenPendingPoint g_pending_pts[PEN_PENDING_CAP];
-static uint32_t g_pending_count;
 
 static uint64_t g_qpc_freq;
 
@@ -142,16 +120,12 @@ static void pen_queue_reset(void) {
 
 static void pen_pending_clear(void) {
     g_pending = false;
-    g_pending_since_ns = 0u;
-    g_pending_count = 0u;
 }
 
 static void pen_state_reset(void) {
     pen_queue_reset();
     g_gesture = PEN_G_NONE;
     g_gesture_flags = 0u;
-    g_gesture_pan_contact = false;
-    g_pressure_grab = false;
     g_third_held = false;
     g_eraser_held = false;
     g_tip_contact = false;
@@ -244,22 +218,6 @@ static void pen_flush_wake(void) {
     if (g_host != 0ULL) (void)ui_win_post_wake(g_host);
 }
 
-static void pen_pending_add(float lx, float ly, uint64_t t_ns, int32_t raw, uint32_t flags) {
-    PenPendingPoint *p;
-    if (g_pending_count < PEN_PENDING_CAP) {
-        p = &g_pending_pts[g_pending_count];
-        g_pending_count++;
-    } else {
-        // Buffer is only meant to span the 80ms classification window; keep the latest point.
-        p = &g_pending_pts[PEN_PENDING_CAP - 1u];
-    }
-    p->x = lx;
-    p->y = ly;
-    p->t_ns = t_ns;
-    p->raw = raw;
-    p->flags = flags;
-}
-
 static void pen_queue_move(float lx, float ly, uint64_t t_ns, int32_t raw, uint32_t flags) {
     pen_queue_push(PEN_KIND_MOVE, lx, ly, t_ns, raw, flags);
 }
@@ -270,55 +228,12 @@ static void pen_begin_ink(float lx, float ly, uint64_t t_ns, int32_t raw, uint32
     pen_queue_push(PEN_KIND_DOWN, lx, ly, t_ns, raw, g_gesture_flags);
 }
 
-static void pen_begin_pan(float lx, float ly, uint64_t t_ns, bool from_contact) {
-    g_gesture = PEN_G_PAN;
-    g_gesture_flags = PEN_EVENT_PAN;
-    g_gesture_pan_contact = from_contact;
-    pen_queue_push(PEN_KIND_DOWN, lx, ly, t_ns, -1, PEN_EVENT_PAN);
-}
-
 static void pen_end_gesture(float lx, float ly, uint64_t t_ns) {
-    if (g_gesture == PEN_G_INK || g_gesture == PEN_G_PAN) {
+    if (g_gesture == PEN_G_INK) {
         pen_queue_push(PEN_KIND_UP, lx, ly, t_ns, -1, 0u);
     }
     g_gesture = PEN_G_NONE;
     g_gesture_flags = 0u;
-    g_gesture_pan_contact = false;
-}
-
-// Replays the buffered zero-pressure contact as a real ink stroke (pressure rose in time).
-static void pen_pending_promote_ink(void) {
-    if (g_pending_count == 0u) {
-        pen_pending_clear();
-        return;
-    }
-    g_pending = false;
-    PenPendingPoint *first = &g_pending_pts[0];
-    g_gesture = PEN_G_INK;
-    g_gesture_flags = first->flags & PEN_EVENT_ERASER;
-    g_gesture_pan_contact = false;
-    uint32_t i = 0u;
-    while (i < g_pending_count) {
-        PenPendingPoint *p = &g_pending_pts[i];
-        if (i == 0u) {
-            pen_queue_push(PEN_KIND_DOWN, p->x, p->y, p->t_ns, p->raw, p->flags);
-        } else {
-            pen_queue_push(PEN_KIND_MOVE, p->x, p->y, p->t_ns, p->raw, p->flags);
-        }
-        g_gesture_flags = p->flags & PEN_EVENT_ERASER;
-        i++;
-    }
-    pen_pending_clear();
-}
-
-static bool pen_pending_should_pan(float lx, float ly, uint64_t t_ns) {
-    if (!g_pending || g_pending_count == 0u) return false;
-    if (t_ns < g_pending_since_ns) return false;
-    if (t_ns - g_pending_since_ns < PEN_PAN_ZERO_PRESSURE_NS) return false;
-    const PenPendingPoint *anchor = &g_pending_pts[0];
-    float dx = lx - anchor->x;
-    float dy = ly - anchor->y;
-    return dx * dx + dy * dy >= PEN_PAN_START_DISTANCE * PEN_PAN_START_DISTANCE;
 }
 
 static void pen_send_mouse(HWND hwnd, UINT msg, WPARAM wp, POINT client) {
@@ -364,10 +279,6 @@ static bool pen_sample_contact(const POINTER_PEN_INFO *e) {
     return (f & POINTER_FLAG_INCONTACT) != 0u && (e->penFlags & PEN_FLAG_INVERTED) == 0u;
 }
 
-static bool pen_sample_third(const POINTER_PEN_INFO *e) {
-    return (e->pointerInfo.pointerFlags & POINTER_FLAG_THIRDBUTTON) != 0u;
-}
-
 static void pen_process_contact_sample(
     const POINTER_PEN_INFO *e,
     HWND hwnd,
@@ -384,24 +295,10 @@ static void pen_process_contact_sample(
     pen_logical_from_client(client, &lx, &ly);
     uint64_t t_ns = pen_history_time_ns((uint64_t)e->pointerInfo.PerformanceCount, now_perf, now_ns);
     int32_t raw = pen_sample_raw(e);
-    bool third = pen_sample_third(e);
-
     if (g_pending) {
-        // The outer handler already confirmed the current sample is in contact; older hover
-        // history entries are skipped instead of ending the pending contact.
-        if (!contact) return;
-        if (raw == 0 && pen_pending_should_pan(lx, ly, t_ns)) {
-            g_pressure_grab = true;
-        }
-        if (g_pressure_grab) {
-            if (raw > 0) {
-                pen_pending_clear();
-                pen_begin_pan(lx, ly, t_ns, true);
-            }
-        } else {
-            pen_pending_add(lx, ly, t_ns, raw, flags_now);
-            if (raw > 0) pen_pending_promote_ink();
-        }
+        if (!contact || raw <= 0) return;
+        pen_pending_clear();
+        pen_begin_ink(lx, ly, t_ns, raw, flags_now);
         *count += 1u;
         return;
     }
@@ -411,18 +308,6 @@ static void pen_process_contact_sample(
         pen_queue_move(lx, ly, t_ns, raw, g_gesture_flags);
         *count += 1u;
         return;
-    }
-
-    if (g_gesture == PEN_G_PAN) {
-        if (raw == 0) return;
-        if (g_gesture_pan_contact) {
-            if (!contact) return;
-            pen_queue_move(lx, ly, t_ns, -1, PEN_EVENT_PAN);
-            *count += 1u;
-        } else if (third && contact) {
-            pen_queue_move(lx, ly, t_ns, -1, PEN_EVENT_PAN);
-            *count += 1u;
-        }
     }
 }
 
@@ -495,37 +380,21 @@ static int32_t pen_handle_pointer(HWND hwnd, UINT msg, WPARAM wp) {
     if (!contact) g_block_tip = false;
 
     bool pan_down = third && !g_third_held;
-    bool pan_up = !third && g_third_held;
     g_third_held = third;
-
-    if (!contact || third) g_pressure_grab = false;
     if (pan_down) {
-        if (g_gesture == PEN_G_INK || g_gesture == PEN_G_PAN) pen_end_gesture(lx, ly, now_ns);
+        if (g_gesture == PEN_G_INK) pen_end_gesture(lx, ly, now_ns);
         if (g_gesture == PEN_G_UI) pen_end_ui(hwnd, client);
         pen_pending_clear();
-    } else if (pan_up) {
-        if (g_gesture == PEN_G_PAN && !g_gesture_pan_contact) pen_end_gesture(lx, ly, now_ns);
-        if (contact) g_block_tip = true;
+        pen_queue_push(PEN_KIND_TOGGLE, lx, ly, now_ns, -1, 0u);
+        g_block_tip = contact;
     }
-
-    // A held button arms the grab tool. Each touch gets a fresh anchor, even if the
-    // driver only reports UPDATE when contact resumes. Never replay pre-touch samples.
-    if (g_pressure_grab && raw == 0 && g_gesture == PEN_G_PAN) {
-        pen_end_gesture(lx, ly, now_ns);
-        g_pending = true;
+    if (third || g_block_tip) return 1;
+    // Some drivers encode a button click as a complete zero-pressure contact.
+    if (g_pending && !contact) {
+        pen_pending_clear();
+        if (!(pf & POINTER_FLAG_CANCELED)) pen_queue_push(PEN_KIND_TOGGLE, lx, ly, now_ns, -1, 0u);
         return 1;
     }
-    if (third && (!contact || raw == 0) && g_gesture == PEN_G_PAN) {
-        pen_end_gesture(lx, ly, now_ns);
-    }
-    if (third && msg != WM_POINTERUP) {
-        if (!contact || raw == 0) return 1;
-        if (g_gesture == PEN_G_NONE) {
-            pen_begin_pan(lx, ly, now_ns, false);
-            return 1;
-        }
-    }
-    if (g_block_tip) return 1;
 
     bool restarted = false;
     if (msg != WM_POINTERDOWN && eraser_changed && g_gesture == PEN_G_INK && contact && !third) {
@@ -543,9 +412,6 @@ static int32_t pen_handle_pointer(HWND hwnd, UINT msg, WPARAM wp) {
                     pen_begin_ui(hwnd, client);
                 } else if (has_pressure && raw == 0 && !eraser_now) {
                     g_pending = true;
-                    g_pending_since_ns = now_ns;
-                    g_pending_count = 0u;
-                    pen_pending_add(lx, ly, now_ns, raw, eraser_flag);
                 } else {
                     pen_begin_ink(lx, ly, now_ns, raw, eraser_flag);
                 }
@@ -560,11 +426,6 @@ static int32_t pen_handle_pointer(HWND hwnd, UINT msg, WPARAM wp) {
     }
 
     if (msg == WM_POINTERUPDATE) {
-        if (pan_down || pan_up) {
-            // The pan Down/Up was anchored at the current point; replaying coalesced samples
-            // from before the button transition would jump the canvas.
-            return 1;
-        }
         if (g_gesture == PEN_G_UI) {
             if (contact) {
                 pen_move_ui(hwnd, client);
@@ -579,13 +440,7 @@ static int32_t pen_handle_pointer(HWND hwnd, UINT msg, WPARAM wp) {
         }
 
         if (!contact && !third) {
-            if (g_pending) {
-                pen_pending_clear();
-            } else if (g_gesture == PEN_G_INK) {
-                pen_end_gesture(lx, ly, now_ns);
-            } else if (g_gesture == PEN_G_PAN && g_gesture_pan_contact) {
-                pen_end_gesture(lx, ly, now_ns);
-            }
+            if (g_gesture == PEN_G_INK) pen_end_gesture(lx, ly, now_ns);
             if (g_gesture == PEN_G_NONE && !g_pending) {
                 if (eraser_changed) {
                     pen_queue_move(lx, ly, now_ns, -1, eraser_flag);
@@ -601,9 +456,6 @@ static int32_t pen_handle_pointer(HWND hwnd, UINT msg, WPARAM wp) {
                 pen_begin_ui(hwnd, client);
             } else if (has_pressure && raw == 0 && !eraser_now && !third) {
                 g_pending = true;
-                g_pending_since_ns = now_ns;
-                g_pending_count = 0u;
-                pen_pending_add(lx, ly, now_ns, raw, eraser_flag);
             } else if (contact && !g_block_tip && !third) {
                 pen_begin_ink(lx, ly, now_ns, raw, eraser_flag);
             }
@@ -614,7 +466,6 @@ static int32_t pen_handle_pointer(HWND hwnd, UINT msg, WPARAM wp) {
         if (replayed == 0u || g_pending) {
             // History unavailable, filtered out, or still zero-pressure: feed the current sample
             // so a pressure rise that arrived after the history batch still promotes the stroke
-            // (and a zero-pressure drag still reaches the pan threshold on time).
             POINTER_PEN_INFO fallback;
             memset(&fallback, 0, sizeof(fallback));
             fallback.pointerInfo = base;
@@ -623,7 +474,7 @@ static int32_t pen_handle_pointer(HWND hwnd, UINT msg, WPARAM wp) {
             fallback.pressure = info.pressure;
             fallback.pointerInfo.PerformanceCount = now_perf;
             uint32_t one = 0u;
-            if (g_pending || g_gesture == PEN_G_INK || (g_gesture == PEN_G_PAN)) {
+            if (g_pending || g_gesture == PEN_G_INK) {
                 pen_process_contact_sample(&fallback, hwnd, now_perf, now_ns, eraser_flag, &one);
             }
         }
@@ -638,7 +489,7 @@ static int32_t pen_handle_pointer(HWND hwnd, UINT msg, WPARAM wp) {
             pen_end_ui(hwnd, client);
         } else {
             if (g_pending) pen_pending_clear();
-            if (g_gesture == PEN_G_INK || g_gesture == PEN_G_PAN) {
+            if (g_gesture == PEN_G_INK) {
                 pen_end_gesture(lx, ly, now_ns);
             }
             // Only a released eraser side button needs an extra move to clear the temporary
@@ -649,7 +500,6 @@ static int32_t pen_handle_pointer(HWND hwnd, UINT msg, WPARAM wp) {
         }
         g_block_tip = false;
         g_tip_contact = false;
-        g_gesture_pan_contact = false;
         return 1;
     }
 

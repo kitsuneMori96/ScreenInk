@@ -48,6 +48,7 @@ pub struct PenMods {
 @derive(Copy, Eq, Show)
 pub enum Msg {
     ToggleMode
+    ToggleGrab
     TogglePaper
     TogglePanel { panel: HudPanel }
     Clear
@@ -85,6 +86,7 @@ pub enum HudPanel { Closed, Brush, Actions }
 /// Application state: the active page's ink document, remembered inactive pages, and overlay
 /// bookkeeping used by the main loop.
 pub struct App {
+    pub grab: bool = false
     pub motion: Motion = Motion {}
     pub paper: Paper
     pub panel: HudPanel = .Closed
@@ -133,9 +135,19 @@ pub fn App.handle(mut a: App, move msg: Msg) {
             a.paper.stop()
             a.paper.visible = !a.paper.visible
             a.interactive = a.paper.visible
+            if !a.interactive { a.grab = false }
             a.paper.active = a.paper.visible
         }
+        .ToggleGrab => {
+            if !a.interactive { return }
+            a.doc.pointer_up()
+            a.paper.stop()
+            a.motion = Motion {}
+            a.panel = .Closed
+            a.grab = !a.grab
+        }
         .ToggleMode => {
+            a.grab = false
             a.motion = Motion {}
             a.paper.stop()
             a.paper.visible = false
@@ -153,9 +165,9 @@ pub fn App.handle(mut a: App, move msg: Msg) {
         }
         .Undo => { if a.paper.active { a.paper.doc.undo() } else { a.doc.undo() } }
         .Redo => { if a.paper.active { a.paper.doc.redo() } else { a.doc.redo() } }
-        .Pen => a.doc.set_tool(.Pen),
-        .Eraser => a.doc.set_tool(.Eraser),
-        .Color { ink } => a.doc.select_color(ink),
+        .Pen => { a.grab = false; a.doc.set_tool(.Pen) }
+        .Eraser => { a.grab = false; a.doc.set_tool(.Eraser) }
+        .Color { ink } => { a.grab = false; a.doc.select_color(ink) }
         .Size { size } => a.doc.set_size(size),
         .SizeSmaller => {
             let next = pen_size_smaller(a.doc.size())
@@ -167,24 +179,25 @@ pub fn App.handle(mut a: App, move msg: Msg) {
         }
         .Down { x, y, t, pressure, pen } => {
             a.panel = .Closed
+            let mods = PenMods { eraser: pen.eraser, pan: pen.pan || (a.grab && !pen.eraser) }
             a.motion = Motion { x, y, t }
             a.paper.active = a.paper.contains(x, y)
             if a.paper.active {
                 a.paper.doc.select_color(a.doc.ink())
                 a.paper.doc.set_size(a.doc.size())
                 a.paper.doc.set_tool(a.doc.tool())
-                a.paper.down(x, y, t, pressure, pen)
+                a.paper.down(x, y, t, pressure, mods)
                 return
             }
             a.doc.set_pen_eraser(pen.eraser)
-            if pen.pan {
+            if mods.pan {
                 a.doc.pan_begin(x, y)
             } else {
                 a.doc.pointer_down(x, y, t, pressure)
             }
         }
         .Move { x, y, t, pressure, pen } => {
-            if pen.pan && (a.doc.is_panning() || a.paper.doc.is_panning()) {
+            if a.doc.is_panning() || a.paper.doc.is_panning() {
                 a.motion.sample(x, y, t)
             }
             if a.paper.active {
