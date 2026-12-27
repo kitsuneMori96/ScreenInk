@@ -34,6 +34,8 @@ pub fn main() -> u8 {
         r.set_quit_policy(ui.app.QuitPolicy.Explicit)
         let screen = overlay_size(OverlayWin.metric(0i32), OverlayWin.metric(1i32), OverlayWin.metric(2i32))
         let app = App.new()
+        app.doc.restore_brush(OverlayWin.load_brush())
+        let saved_brush = app.doc.brush_code()
         app.paper = Paper.new(screen.w, screen.h)
         let registered_paper = false
         let opened = false
@@ -184,6 +186,9 @@ pub fn main() -> u8 {
 
             // Decide after tray commands, input and registration attempts for this turn.
             let watch_page = app.needs_page_watch()
+            if app.motion.running {
+                r.sh.every("glide", std.time.millis(GLIDE_MS), Msg.Glide { t: 0u64 })
+            }
             if watch_page {
                 r.sh.every("page-watch", std.time.millis(PAGE_POLL_MS), Msg.PageTick)
             } else if hot_mask != HOTKEY_MASK_ALL {
@@ -216,7 +221,10 @@ pub fn main() -> u8 {
                     .On { slot, msg } => {
                         let sink = r.begin_on_any(slot)
                         let before_page = app.page
-                        if msg is .PageTick {
+                        if msg is .Glide { .. } {
+                            app.handle(.Glide { t: r.now_ns() })
+                            r.invalidate(Win {})
+                        } else if msg is .PageTick {
                             let id = if watch_page { current_page_id(app.hot_handle) } else { 0u64 }
                             if id != 0u64 {
                                 app.handle(.Context { id })
@@ -224,6 +232,10 @@ pub fn main() -> u8 {
                         } else {
                             let previous_panel = app.panel
                             app.handle(move msg)
+                            let brush = app.doc.brush_code()
+                            if brush != saved_brush && OverlayWin.save_brush(brush) != 0i32 {
+                                saved_brush = brush
+                            }
                             if previous_panel != app.panel { sync_pen_hud_hit(screen.w, app.interactive, app.panel) }
                         }
                         // Page switches only change what the view paints, so redraw the

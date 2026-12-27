@@ -7,12 +7,8 @@
 //
 //   * pen tip contact       -> queue DOWN / MOVE / UP with raw pressure and timestamp per sample
 //   * first side button     -> ERASER flag (PEN_FLAG_BARREL / SECONDBUTTON / PEN_FLAG_ERASER)
-//   * second side button    -> second Gaomon pens report this as a tip contact whose pressure
-//                              stays exactly 0 while held. Zero-pressure contact is buffered
-//                              briefly: a later pressure rise replays it as a real stroke, while
-//                              an 80ms hold that moves >= 6 logical px is promoted to a canvas
-//                              pan (anchor at the initial contact). Drivers exposing
-//                              THIRDBUTTON require tip contact for each drag.
+//   * second button arms a drag; pressure-capable devices must report positive pressure.
+//     A sustained synthetic zero-pressure contact may arm, but never moves the viewport.
 //
 // Contacts that begin inside the HUD capsule are forwarded to `ui` as ordinary left-button mouse
 // messages so toolbar buttons keep working; ink/pan gestures never enter the `ui` inbox, which
@@ -128,7 +124,8 @@ static bool g_block_tip;             // ignore tip contact until it lifts (pan s
 static bool g_hover_in_hud;          // last forwarded hover position was inside the HUD
 
 // Contacts whose pressure is still exactly 0 are buffered until pressure rises (genuine tip)
-// or the zero-pressure hold + drag threshold promotes them to a pan.
+// or the zero-pressure hold + drag threshold arms a drag awaiting positive pressure.
+static bool g_pressure_grab;
 static bool g_pending;
 static uint64_t g_pending_since_ns;
 static PenPendingPoint g_pending_pts[PEN_PENDING_CAP];
@@ -154,6 +151,7 @@ static void pen_state_reset(void) {
     g_gesture = PEN_G_NONE;
     g_gesture_flags = 0u;
     g_gesture_pan_contact = false;
+    g_pressure_grab = false;
     g_third_held = false;
     g_eraser_held = false;
     g_tip_contact = false;
@@ -323,29 +321,6 @@ static bool pen_pending_should_pan(float lx, float ly, uint64_t t_ns) {
     return dx * dx + dy * dy >= PEN_PAN_START_DISTANCE * PEN_PAN_START_DISTANCE;
 }
 
-// Replays the buffered zero-pressure contact as a canvas pan (held long enough and dragged).
-static void pen_pending_promote_pan(void) {
-    if (g_pending_count == 0u) {
-        pen_pending_clear();
-        return;
-    }
-    g_pending = false;
-    g_gesture = PEN_G_PAN;
-    g_gesture_flags = PEN_EVENT_PAN;
-    g_gesture_pan_contact = true;
-    uint32_t i = 0u;
-    while (i < g_pending_count) {
-        PenPendingPoint *p = &g_pending_pts[i];
-        if (i == 0u) {
-            pen_queue_push(PEN_KIND_DOWN, p->x, p->y, p->t_ns, -1, PEN_EVENT_PAN);
-        } else {
-            pen_queue_push(PEN_KIND_MOVE, p->x, p->y, p->t_ns, -1, PEN_EVENT_PAN);
-        }
-        i++;
-    }
-    pen_pending_clear();
-}
-
 static void pen_send_mouse(HWND hwnd, UINT msg, WPARAM wp, POINT client) {
     LPARAM lp = MAKELPARAM((int16_t)client.x, (int16_t)client.y);
     (void)SendMessageW(hwnd, msg, wp, lp);
@@ -415,11 +390,17 @@ static void pen_process_contact_sample(
         // The outer handler already confirmed the current sample is in contact; older hover
         // history entries are skipped instead of ending the pending contact.
         if (!contact) return;
-        pen_pending_add(lx, ly, t_ns, raw, flags_now);
-        if (raw > 0) {
-            pen_pending_promote_ink();
-        } else if (pen_pending_should_pan(lx, ly, t_ns)) {
-            pen_pending_promote_pan();
+        if (raw == 0 && pen_pending_should_pan(lx, ly, t_ns)) {
+            g_pressure_grab = true;
+        }
+        if (g_pressure_grab) {
+            if (raw > 0) {
+                pen_pending_clear();
+                pen_begin_pan(lx, ly, t_ns, true);
+            }
+        } else {
+            pen_pending_add(lx, ly, t_ns, raw, flags_now);
+            if (raw > 0) pen_pending_promote_ink();
         }
         *count += 1u;
         return;
@@ -433,6 +414,7 @@ static void pen_process_contact_sample(
     }
 
     if (g_gesture == PEN_G_PAN) {
+        if (raw == 0) return;
         if (g_gesture_pan_contact) {
             if (!contact) return;
             pen_queue_move(lx, ly, t_ns, -1, PEN_EVENT_PAN);
@@ -516,6 +498,7 @@ static int32_t pen_handle_pointer(HWND hwnd, UINT msg, WPARAM wp) {
     bool pan_up = !third && g_third_held;
     g_third_held = third;
 
+    if (!contact || third) g_pressure_grab = false;
     if (pan_down) {
         if (g_gesture == PEN_G_INK || g_gesture == PEN_G_PAN) pen_end_gesture(lx, ly, now_ns);
         if (g_gesture == PEN_G_UI) pen_end_ui(hwnd, client);
@@ -527,11 +510,16 @@ static int32_t pen_handle_pointer(HWND hwnd, UINT msg, WPARAM wp) {
 
     // A held button arms the grab tool. Each touch gets a fresh anchor, even if the
     // driver only reports UPDATE when contact resumes. Never replay pre-touch samples.
-    if (third && !contact && g_gesture == PEN_G_PAN) {
+    if (g_pressure_grab && raw == 0 && g_gesture == PEN_G_PAN) {
+        pen_end_gesture(lx, ly, now_ns);
+        g_pending = true;
+        return 1;
+    }
+    if (third && (!contact || raw == 0) && g_gesture == PEN_G_PAN) {
         pen_end_gesture(lx, ly, now_ns);
     }
     if (third && msg != WM_POINTERUP) {
-        if (!contact) return 1;
+        if (!contact || raw == 0) return 1;
         if (g_gesture == PEN_G_NONE) {
             pen_begin_pan(lx, ly, now_ns, false);
             return 1;

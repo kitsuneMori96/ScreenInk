@@ -1,5 +1,11 @@
 namespace screenink
 
+pub const GLIDE_MS: i64 = 16i64
+pub const GLIDE_RELEASE_NS: u64 = 65000000u64
+pub const GLIDE_LIMIT: f32 = 2.5
+pub const GLIDE_DECAY_MS: f32 = 135.0
+pub const GLIDE_STOP: f32 = 0.025
+
 // Single source of truth for tunables. Rendering, input, domain logic and platform adapters all
 // read from here so behaviour changes stay visible in one diff.
 

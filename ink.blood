@@ -108,6 +108,26 @@ pub struct InkDoc {
 }
 
 /// Empty document with the pen selected.
+// Persist the selected tool only, never the transient barrel eraser.
+pub fn InkDoc.brush_code(d: InkDoc) -> u32 {
+    let size = match d.size { .Thin => 0u32, .Medium => 1u32, .Thick => 2u32 }
+    d.ink.to_u32() + size * 8u32 + if d.tool is .Eraser { 32u32 } else { 0u32 }
+}
+
+pub fn InkDoc.restore_brush(mut d: InkDoc, code: u32) {
+    let color = code & 7u32
+    let size = code & 24u32
+    if code >= 64u32 || color > 5u32 || size == 24u32 { return }
+    d.ink = color.to_u8()
+    d.size = if size == 0u32 { .Thin } else if size == 8u32 { .Medium } else { .Thick }
+    d.tool = if code >= 32u32 { .Eraser } else { .Pen }
+}
+
+pub fn InkDoc.glide(mut d: InkDoc, dx: f32, dy: f32) {
+    d.pan_x += dx
+    d.pan_y += dy
+}
+
 pub fn InkDoc.new() -> InkDoc {
     InkDoc {}
 }

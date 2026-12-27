@@ -39,7 +39,7 @@ pub fn pen_event_msg(index: u32) -> Option<Msg> needs { PenWin } {
     match kind {
         PEN_KIND_DOWN => .Some(Msg.Down { x, y, t, pressure, pen }),
         PEN_KIND_MOVE => .Some(Msg.Move { x, y, t, pressure, pen }),
-        PEN_KIND_UP => .Some(Msg.Up),
+        PEN_KIND_UP => .Some(Msg.PenLift { t }),
         _ => .None
     }
 }

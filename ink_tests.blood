@@ -1,5 +1,20 @@
 namespace screenink
 
+test "brush preference round trips without transient side eraser" {
+    let d = InkDoc.new()
+    d.select_color(INK_BLUE)
+    d.set_size(.Thick)
+    d.set_pen_eraser(true)
+    let restored = InkDoc.new()
+    restored.restore_brush(d.brush_code())
+    assert restored.ink() == INK_BLUE && restored.size() == .Thick && restored.tool() == .Pen
+    d.set_tool(.Eraser)
+    restored.restore_brush(d.brush_code())
+    assert restored.tool() == .Eraser
+    restored.restore_brush(255u32)
+    assert restored.brush_code() == d.brush_code()
+}
+
 // Pure ink-domain tests: pen dynamics, stroke lifecycle, eraser, undo/redo/clear, pen size
 // presets, page snapshots and the frame segment budget. These need no window host and run in
 // `blood test` in milliseconds.

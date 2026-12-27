@@ -5,6 +5,8 @@ namespace screenink
 // Win32 hotkey details.
 
 extern service OverlayWin {
+    fn load_brush() -> u32 = "screenink_overlay_load_brush"
+    fn save_brush(code: u32) -> i32 = "screenink_overlay_save_brush"
     fn metric(axis: i32) -> f32 = "screenink_overlay_primary_metric"
     fn set_click_through(host: u64, enabled: i32) -> i32 = "screenink_overlay_set_click_through"
 }

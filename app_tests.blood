@@ -1,5 +1,31 @@
 namespace screenink
 
+test "pen flick coasts on paper only, slows down and stops on touch" {
+    let a = App.new()
+    a.paper = Paper.new(1200.0, 800.0)
+    a.handle(.TogglePaper)
+    a.handle(.Down { x: 800.0, y: 400.0, t: 0u64, pressure: .None, pen: pan_pen() })
+    a.handle(.Move { x: 800.0, y: 380.0, t: 16000000u64, pressure: .None, pen: pan_pen() })
+    a.handle(.PenLift { t: 18000000u64 })
+    assert a.motion.running
+    a.handle(.Glide { t: 34000000u64 })
+    let first = a.paper.doc.pan_y()
+    a.handle(.Glide { t: 50000000u64 })
+    assert first < -20.0 && a.doc.pan_y() == 0.0
+    assert first - a.paper.doc.pan_y() < -20.0 - first
+    add_dot(mut a, 850.0, 400.0)
+    assert !a.motion.running
+}
+
+test "pause before lifting prevents glide" {
+    let a = App.new()
+    a.handle(.ToggleMode)
+    a.handle(.Down { x: 40.0, y: 40.0, t: 0u64, pressure: .None, pen: pan_pen() })
+    a.handle(.Move { x: 80.0, y: 40.0, t: 16000000u64, pressure: .None, pen: pan_pen() })
+    a.handle(.PenLift { t: 140000000u64 })
+    assert !a.motion.running
+}
+
 test "A clears annotations and C clears only paper including its viewport" {
     let a = App.new()
     a.paper = Paper.new(1200.0, 800.0)

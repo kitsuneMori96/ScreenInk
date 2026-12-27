@@ -1,5 +1,34 @@
 namespace screenink
 
+@derive(Copy)
+pub struct Motion {
+    pub running: bool = false
+    priv t: u64 = 0u64
+    priv x: f32 = 0.0
+    priv y: f32 = 0.0
+    priv vx: f32 = 0.0
+    priv vy: f32 = 0.0
+}
+
+priv fn limited_speed(v: f32) -> f32 {
+    if v > GLIDE_LIMIT { GLIDE_LIMIT } else if v < -GLIDE_LIMIT { -GLIDE_LIMIT } else { v }
+}
+
+priv fn Motion.moving(m: Motion) -> bool {
+    m.vx * m.vx + m.vy * m.vy > GLIDE_STOP * GLIDE_STOP
+}
+
+priv fn Motion.sample(mut m: Motion, x: f32, y: f32, t: u64) {
+    if t <= m.t { return }
+    let ms = (t - m.t).to_f32() / 1000000.0
+    let weight = ms / (ms + 12.0)
+    m.vx += weight * (limited_speed((x - m.x) / ms) - m.vx)
+    m.vy += weight * (limited_speed((y - m.y) / ms) - m.vy)
+    m.x = x
+    m.y = y
+    m.t = t
+}
+
 /// Window key for the single overlay window.
 @derive(Copy, Eq, Show)
 pub struct Win {}
@@ -34,6 +63,8 @@ pub enum Msg {
     Down { x: f32, y: f32, t: u64, pressure: Option<f32>, pen: PenMods }
     Move { x: f32, y: f32, t: u64, pressure: Option<f32>, pen: PenMods }
     Up
+    PenLift { t: u64 }
+    Glide { t: u64 }
     /// Foreground page/window changed to `id` (0 means unknown and is ignored).
     Context { id: u64 }
     /// Periodic poll tick from the shell timer; the main loop resolves it to `.Context`.
@@ -54,6 +85,7 @@ pub enum HudPanel { Closed, Brush, Actions }
 /// Application state: the active page's ink document, remembered inactive pages, and overlay
 /// bookkeeping used by the main loop.
 pub struct App {
+    pub motion: Motion = Motion {}
     pub paper: Paper
     pub panel: HudPanel = .Closed
     pub doc: InkDoc
@@ -95,6 +127,7 @@ pub fn App.handle(mut a: App, move msg: Msg) {
             }
         }
         .TogglePaper => {
+            a.motion = Motion {}
             a.panel = .Closed
             a.doc.pointer_up()
             a.paper.stop()
@@ -103,6 +136,7 @@ pub fn App.handle(mut a: App, move msg: Msg) {
             a.paper.active = a.paper.visible
         }
         .ToggleMode => {
+            a.motion = Motion {}
             a.paper.stop()
             a.paper.visible = false
             a.paper.active = false
@@ -111,6 +145,7 @@ pub fn App.handle(mut a: App, move msg: Msg) {
             a.doc.pointer_up()
         }
         .Clear => {
+            a.motion = Motion {}
             if a.paper.visible {
                 a.paper.active = true
                 a.paper.doc.clear_view(true)
@@ -132,6 +167,7 @@ pub fn App.handle(mut a: App, move msg: Msg) {
         }
         .Down { x, y, t, pressure, pen } => {
             a.panel = .Closed
+            a.motion = Motion { x, y, t }
             a.paper.active = a.paper.contains(x, y)
             if a.paper.active {
                 a.paper.doc.select_color(a.doc.ink())
@@ -148,6 +184,9 @@ pub fn App.handle(mut a: App, move msg: Msg) {
             }
         }
         .Move { x, y, t, pressure, pen } => {
+            if pen.pan && (a.doc.is_panning() || a.paper.doc.is_panning()) {
+                a.motion.sample(x, y, t)
+            }
             if a.paper.active {
                 a.paper.drag(x, y, t, pressure, pen)
                 return
@@ -158,6 +197,26 @@ pub fn App.handle(mut a: App, move msg: Msg) {
             } else {
                 a.doc.pointer_move(x, y, t, pressure)
             }
+        }
+        .PenLift { t } => {
+            if a.doc.is_panning() || a.paper.doc.is_panning() {
+                a.motion.running = t >= a.motion.t && t - a.motion.t <= GLIDE_RELEASE_NS && a.motion.moving()
+                a.motion.t = t
+            }
+            a.doc.pointer_up()
+            a.paper.stop()
+        }
+        .Glide { t } => {
+            if !a.motion.running || t <= a.motion.t { return }
+            let ms = (t - a.motion.t).to_f32() / 1000000.0
+            a.motion.t = t
+            let decay = GLIDE_DECAY_MS / (GLIDE_DECAY_MS + ms)
+            a.motion.vx *= decay
+            a.motion.vy *= decay
+            let dx = ms * a.motion.vx
+            let dy = ms * a.motion.vy
+            if a.paper.active { a.paper.doc.glide(dx, dy) } else { a.doc.glide(dx, dy) }
+            a.motion.running = a.motion.moving()
         }
         .Up => { a.doc.pointer_up(); a.paper.stop() }
         .Context { id } => a.switch_page(id),
@@ -178,6 +237,7 @@ fn App.switch_page(mut a: App, id: u64) {
         a.page = id
         return
     }
+    if !a.paper.active { a.motion = Motion {} }
     a.doc.pointer_up()
     let leaving = a.doc.take_page()
     if leaving.has_content() {

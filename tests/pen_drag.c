@@ -12,7 +12,8 @@ static BOOL mock_history(UINT32 id, UINT32 *n, POINTER_PEN_INFO *out) { return F
 #define GetPointerPenInfoHistory mock_history
 #include "../win/pen_win.c"
 void *ui_win_hwnd_for_host(uint64_t host) { return NULL; }
-uint64_t blood_ui_now_ns(void) { return 1; }
+static uint64_t clock_ns;
+uint64_t blood_ui_now_ns(void) { return clock_ns; }
 float blood_ui_ui_scale(uint64_t host) { return 1; }
 uint64_t ui_win_post_wake(uint64_t host) { return 0; }
 
@@ -25,6 +26,27 @@ static void send_sample(UINT msg, bool held, bool touching, int x) {
 }
 
 int main(void) {
+    sample.penMask = PEN_MASK_PRESSURE;
+    send_sample(WM_POINTERDOWN, false, true, 10);
+    clock_ns = 100000000;
+    send_sample(WM_POINTERUPDATE, false, true, 150);
+    assert(g_q_count == 0);
+    sample.pressure = 200;
+    send_sample(WM_POINTERUPDATE, false, true, 200);
+    assert(g_queue[0].x == 200 && g_queue[0].flags == PEN_EVENT_PAN);
+    sample.pressure = 0;
+    send_sample(WM_POINTERUPDATE, false, true, 300);
+    send_sample(WM_POINTERUPDATE, false, true, 400);
+    assert(g_q_count == 2 && g_queue[1].kind == PEN_KIND_UP);
+    pen_state_reset();
+    send_sample(WM_POINTERDOWN, true, true, 20);
+    send_sample(WM_POINTERUPDATE, true, true, 70);
+    assert(g_q_count == 0);
+    sample.pressure = 100;
+    send_sample(WM_POINTERUPDATE, true, true, 90);
+    assert(g_q_count == 1 && g_queue[0].x == 90);
+    pen_state_reset();
+    sample.penMask = 0;
     send_sample(WM_POINTERUPDATE, true, false, 10);
     send_sample(WM_POINTERUPDATE, true, false, 100);
     assert(g_q_count == 0);

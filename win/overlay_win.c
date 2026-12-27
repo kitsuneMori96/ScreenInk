@@ -21,6 +21,19 @@
 // host token to the native HWND (same contract as `win/pen_win.c`).
 extern void *ui_win_hwnd_for_host(uint64_t host);
 
+// Per-user preference. Invalid or absent values fall back to the default brush.
+static const WCHAR brush_key[] = L"Software\\ScreenInk";
+uint32_t screenink_overlay_load_brush(void) {
+    DWORD value = 0, size = sizeof(value);
+    return RegGetValueW(HKEY_CURRENT_USER, brush_key, L"Brush", RRF_RT_REG_DWORD,
+        NULL, &value, &size) == ERROR_SUCCESS ? value : 0;
+}
+
+int32_t screenink_overlay_save_brush(uint32_t code) {
+    return RegSetKeyValueW(HKEY_CURRENT_USER, brush_key, L"Brush", REG_DWORD,
+        &code, sizeof(code)) == ERROR_SUCCESS;
+}
+
 // Query physical pixels before the UI shell initializes process DPI awareness.
 float screenink_overlay_primary_metric(int32_t axis) {
     DPI_AWARENESS_CONTEXT old = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
