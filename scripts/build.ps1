@@ -252,6 +252,9 @@ function Set-GuiSubsystem {
 
 if (-not $OutFile) { $OutFile = Join-Path $repoRoot 'screenink.exe' }
 
+# Blood's default x64 output uses AVX, unavailable on the Surface Go 4415Y.
+if (-not $env:BLOOD_CPU) { $env:BLOOD_CPU = 'generic' }
+Write-Host "Blood CPU: $env:BLOOD_CPU"
 $tasks = if ($Task -eq 'all') { @('check', 'test', 'lint', 'build') } else { @($Task) }
 Write-Host "Blood: $bloodExe"
 Write-Host "Clang: $clangExe"

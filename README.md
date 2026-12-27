@@ -1,5 +1,7 @@
 # ScreenInk
 
+`scripts/build.ps1` 默认使用 `BLOOD_CPU=generic`，生成的 x64 程序可在没有 AVX 的 Surface Go（Pentium 4415Y）上运行。显式设置 `BLOOD_CPU` 会覆盖此默认值。
+
 穿透待命时，所有页面都没有笔迹就暂停页面轮询。只要有一页留有笔迹，切回该页仍会自动显示批注。
 
 <img src="assets/screenink-256.png" width="112" alt="ScreenInk 图标">
