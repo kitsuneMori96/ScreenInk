@@ -9,7 +9,7 @@
 
     Toolchain discovery order:
       Blood:  -Blood parameter, $env:BLOOD_EXE, `blood` on PATH, $env:BLOOD_HOME\bin,
-              %LOCALAPPDATA%\Programs\Blood\bin, %USERPROFILE%\.blood\bin
+              D:\soft\SDK\blood\bin, %LOCALAPPDATA%\Programs\Blood\bin, %USERPROFILE%\.blood\bin
       Clang:  $env:BLOOD_CC, `clang.exe` on PATH, %ProgramFiles%\LLVM\bin, D:\soft\SDK\llvm_admin\LLVM\bin
       MSVC:   existing INCLUDE/LIB, vswhere, well-known Build Tools / Visual Studio paths
 
@@ -66,6 +66,7 @@ $bloodCandidates = @(
     $Blood,
     $env:BLOOD_EXE,
     $(if ($env:BLOOD_HOME) { Join-Path $env:BLOOD_HOME 'bin\blood.exe' }),
+    'D:\soft\SDK\blood\bin\blood.exe',
     $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Programs\Blood\bin\blood.exe' }),
     $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.blood\bin\blood.exe' })
 )
