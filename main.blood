@@ -34,12 +34,16 @@ priv fn sync_cursor(a: App) needs { PenWin } {
 /// Process entry point. Returns 0 on a normal close, 2 if the overlay could not be opened.
 pub fn main() -> u8 {
     provide { ui.WindowHost, PenWin, IconWin, TrayWin, PageWin, ShortcutWin, OverlayWin, TimingWin } {
+        let claim = OverlayWin.claim()
+        if claim == 0i32 { return 0u8 }
+        if claim < 0i32 { return 2u8 }
         TrayWin.start()
         defer TrayWin.join()
         let failed = 0i32
         let r = ui.app.Runner.open<Win, Msg>()
         defer r.close()
         defer TrayWin.detach(failed)
+        defer OverlayWin.release()
         defer detach_pen()
         r.set_quit_policy(ui.app.QuitPolicy.Explicit)
         let screen = overlay_size(OverlayWin.metric(0i32), OverlayWin.metric(1i32), OverlayWin.metric(2i32))
@@ -97,45 +101,46 @@ pub fn main() -> u8 {
                 clean = true
                 break
             }
-            if new_host {
-                if app.interactive {
-                    sc_mask = register_drawing_shortcuts(h, SHORTCUT_MASK_NONE)
-                } else {
-                    clear_drawing_shortcuts()
-                    sc_mask = SHORTCUT_MASK_NONE
-                }
-                last_hot_retry = r.now_ns()
-                apply_overlay_mode(h, app.interactive)
-                timing.applied_at(ui.WindowHost.now_ns())
-                attach_pen(h)
-                sync_pen_hud_hit(screen.w, app.interactive, app.panel)
-                attach_icon(h)
-                let id = current_page_id(h)
-                if id != 0u64 {
-                    app.handle(.Context { id })
-                }
-                app.applied = app.interactive
-            } else if h != 0u64 && app.applied != app.interactive {
+            if app.interactive && app.applied && !new_host && (h == 0u64 || OverlayWin.can_draw(h) == 0i32) {
+                app.handle(.ExitDrawing)
+            }
+            if !app.interactive || new_host {
+                if sc_mask != SHORTCUT_MASK_NONE { clear_drawing_shortcuts() }
+                sc_mask = SHORTCUT_MASK_NONE
+                timing.cancel()
+            }
+            if h != 0u64 && (new_host || app.applied != app.interactive) {
                 // Mode switches mutate the live overlay in place: toggle click-through on the
                 // existing HWND and swap the drawing-only shortcut registrations. No window
                 // rebuild means the DComposition/D3D12 surface stays alive.
-                if app.interactive {
+                if new_host || app.interactive {
                     let id = current_page_id(h)
                     if id != 0u64 { app.handle(.Context { id }) }
                 }
-                apply_overlay_mode(h, app.interactive)
+                let applied = apply_overlay_mode(h, app.interactive)
+                if app.interactive && (!applied || OverlayWin.can_draw(h) == 0i32) {
+                    app.handle(.ExitDrawing)
+                    timing.cancel()
+                    applied = apply_overlay_mode(h, false)
+                }
+                if !applied {
+                    failed = 1i32
+                    clean = true
+                    return 2u8
+                }
                 timing.applied_at(ui.WindowHost.now_ns())
                 if app.interactive {
                     sc_mask = register_drawing_shortcuts(h, SHORTCUT_MASK_NONE)
-                } else {
-                    clear_drawing_shortcuts()
-                    sc_mask = SHORTCUT_MASK_NONE
                 }
                 last_hot_retry = r.now_ns()
+                if new_host {
+                    attach_pen(h)
+                    attach_icon(h)
+                }
                 sync_pen_hud_hit(screen.w, app.interactive, app.panel)
-                sync_tray_state(app.interactive)
+                if !new_host { sync_tray_state(app.interactive) }
                 app.applied = app.interactive
-                r.invalidate(Win {})
+                if !new_host { r.invalidate(Win {}) }
             }
             // Registration can fail transiently (for example a previous ScreenInk instance still
             // sitting in its exit balloon or another app owning a combo). Retry only the missing

@@ -1,5 +1,7 @@
 # ScreenInk
 
+每个 Windows 会话只运行一个 ScreenInk。重复启动会静默退出，已有批注和模式保持不变。覆盖层隐藏、最小化或回到穿透模式时会释放书写快捷键。
+
 `scripts/build.ps1` 默认使用 `BLOOD_CPU=generic`，生成的 x64 程序可在没有 AVX 的 Surface Go（Pentium 4415Y）上运行。显式设置 `BLOOD_CPU` 会覆盖此默认值。
 
 工具链固定在根 `workspace.blood` 的 Blood 0.0.25。依赖的 `ui`/`ui.app` 来自自有最小快照仓库 `kitsuneMori96/blood-ui-min`（Blood v0.0.25 的 `pkg/ui`、`pkg/abi`、`pkg/color`、`pkg/gpu`、`pkg/motion`、`pkg/verify` 原样快照）。Blood 上游不接受外部 PR，升级 `ui` 时需重新评估并移植本地补丁。

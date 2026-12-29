@@ -48,6 +48,7 @@ pub struct PenMods {
 @derive(Copy, Eq, Show)
 pub enum Msg {
     ToggleMode
+    ExitDrawing
     /// Global mode hotkey (`id` is its Win32 hotkey id); behaves like `ToggleMode` and also
     /// provides the trigger timestamp for first-stroke latency logging.
     ToggleModeHotkey { id: u32 }
@@ -166,6 +167,7 @@ pub fn App.handle(mut a: App, move msg: Msg) {
             a.grab = !a.grab
         }
         .ToggleMode => { a.toggle_mode() }
+        .ExitDrawing => { if a.interactive { a.handle(.ToggleMode) } }
         .ToggleModeHotkey { .. } => { a.toggle_mode() }
         .Clear => {
             a.motion = Motion {}

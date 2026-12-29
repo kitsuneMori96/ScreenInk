@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- 限制每个 Windows 会话只启动一个实例，避免多个覆盖层分别占用快捷键。隐藏或穿透时释放书写键，重复 `Esc` 不再重新进入书写；修正橡皮快捷键为 `Ctrl+Shift+E`。
+
 - 升级到 Blood 0.0.25：工具链固定在根 `workspace.blood`，`ui`/`ui.app` 改用官方 v0.0.25 源码的自有最小快照（`pkg/ui`、`abi`、`color`、`gpu`、`motion`、`verify`），重新生成 `package.lock`；已移除 0.0.22 的并行 PSO 补丁，Surface Go 启动回到约 1.8 秒（可接受），功能与 73 项测试在本机验证通过。
 - 新增首笔延迟日志：每次全局热键进入书写模式后，首个笔/鼠标接触向 `%LOCALAPPDATA%\ScreenInk\input-timing.log` 追加一行 UTF-16LE 记录（触发键、输入类型、工具、热键到样式切换/接触及样式切换到接触耗时、本地时间与 `uptime_ms`），不记录坐标、页面标题或笔迹，用于按真实使用日志评估 `Alt+Z` 后的首笔可靠性。
 

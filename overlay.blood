@@ -5,6 +5,9 @@ namespace screenink
 // Win32 hotkey details.
 
 extern service OverlayWin {
+    fn claim() -> i32 = "screenink_overlay_claim"
+    fn release() = "screenink_overlay_release"
+    fn can_draw(host: u64) -> i32 = "screenink_overlay_can_draw"
     fn load_brush() -> u32 = "screenink_overlay_load_brush"
     fn save_brush(code: u32) -> i32 = "screenink_overlay_save_brush"
     fn metric(axis: i32) -> f32 = "screenink_overlay_primary_metric"
@@ -33,11 +36,10 @@ pub fn overlay_spec(screen: ui.app.Size) -> ui.app.WindowSpec {
 
 /// Applies the desired mode to the live overlay window behind `host`: interactive captures
 /// pointer input for drawing; pass-through adds `WS_EX_LAYERED | WS_EX_TRANSPARENT` so clicks
-/// reach whatever is underneath. Failure is non-fatal: the window keeps its previous capture
-/// state and the HUD/hotkeys keep working.
-pub fn apply_overlay_mode(host: u64, interactive: bool) needs { OverlayWin } {
+/// reach whatever is underneath. Callers must check success before capturing keys.
+pub fn apply_overlay_mode(host: u64, interactive: bool) -> bool needs { OverlayWin } {
     let enabled = if interactive { 0i32 } else { 1i32 }
-    let _ = OverlayWin.set_click_through(host, enabled)
+    OverlayWin.set_click_through(host, enabled) != 0i32
 }
 
 /// Bitmask of the global hotkeys that are currently registered (see `register_hotkeys`).
@@ -60,7 +62,7 @@ pub const HOTKEY_MASK_ALL: u32 = 31u32;
 // Windows (`Mods.ctrl` is the Windows key). A plain `Alt+Z` is `Mods { opt: true }`.
 pub fn register_hotkeys(hwnd: u64, registered: u32) -> u32 needs { ui.WindowHost } {
     let alt = ui.engine.mac_mod_bits(ui.Mods { opt: true }).to_u64()
-    let ctrl_shift = ui.engine.mac_mod_bits(ui.Mods { ctrl: true, shift: true }).to_u64()
+    let ctrl_shift = ui.engine.mac_mod_bits(ui.Mods { cmd: true, shift: true }).to_u64()
     let ctrl_alt = ui.engine.mac_mod_bits(ui.Mods { cmd: true, opt: true }).to_u64()
     let mask = registered
     if (mask & HOTKEY_MASK_PAPER) == 0u32 {

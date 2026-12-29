@@ -1,5 +1,13 @@
 namespace screenink
 
+test "escape queued after leaving drawing cannot reopen the overlay" {
+    let a = App.new()
+    a.handle(.TogglePaper)
+    a.handle(.ExitDrawing)
+    a.handle(.ExitDrawing)
+    assert !a.interactive && !a.paper.visible
+}
+
 test "grab toggles across separate drags and restores drawing" {
     let a = App.new()
     a.handle(.ToggleMode)

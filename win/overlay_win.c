@@ -21,6 +21,27 @@
 // host token to the native HWND (same contract as `win/pen_win.c`).
 extern void *ui_win_hwnd_for_host(uint64_t host);
 
+static HANDLE instance;
+int32_t screenink_overlay_claim(void) {
+    instance = CreateMutexW(NULL, FALSE, L"Local\\ScreenInk.Overlay");
+    if (!instance) return -1;
+    if (GetLastError() != ERROR_ALREADY_EXISTS) return 1;
+    CloseHandle(instance);
+    instance = NULL;
+    return 0;
+}
+
+void screenink_overlay_release(void) {
+    CloseHandle(instance);
+    instance = NULL;
+}
+
+int32_t screenink_overlay_can_draw(uint64_t host) {
+    HWND hwnd = (HWND)ui_win_hwnd_for_host(host);
+    LONG_PTR ex = hwnd ? GetWindowLongPtrW(hwnd, GWL_EXSTYLE) : 0;
+    return ex && !(ex & WS_EX_TRANSPARENT) && IsWindowVisible(hwnd) && !IsIconic(hwnd);
+}
+
 // Per-user preference. Invalid or absent values fall back to the default brush.
 static const WCHAR brush_key[] = L"Software\\ScreenInk";
 uint32_t screenink_overlay_load_brush(void) {
