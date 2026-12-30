@@ -35,6 +35,8 @@ extern uint64_t ui_win_post_wake(uint64_t host);
 #define TRAY_CALLBACK_MESSAGE (WM_APP + 0x51u)
 #define TRAY_MENU_TOGGLE 1u
 #define TRAY_MENU_QUIT 2u
+#define TRAY_MENU_RETRY 3u
+#define TRAY_EVENT_RETRY 3
 #define TRAY_EVENT_NONE 0
 #define TRAY_EVENT_TOGGLE 1
 #define TRAY_EVENT_QUIT 2
@@ -177,6 +179,7 @@ static void tray_show_menu(HWND hwnd) {
     AppendMenuW(menu, toggle_flags, TRAY_MENU_TOGGLE, L"\u4E66\u5199\u6A21\u5F0F (Alt+Z)");
     AppendMenuW(menu, MF_SEPARATOR, 0u, NULL);
     tray_add_shortcut_menu(menu);
+    AppendMenuW(menu, MF_STRING, TRAY_MENU_RETRY, L"\u91CD\u8BD5\u6CE8\u518C\u70ED\u952E");
     AppendMenuW(menu, MF_SEPARATOR, 0u, NULL);
     AppendMenuW(menu, MF_STRING, TRAY_MENU_QUIT, L"\u9000\u51FA ScreenInk");
 
@@ -201,6 +204,8 @@ static void tray_show_menu(HWND hwnd) {
     g_menu_closed_ms = GetTickCount64();
     if (cmd == TRAY_MENU_TOGGLE) {
         tray_enqueue(TRAY_EVENT_TOGGLE);
+    } else if (cmd == TRAY_MENU_RETRY) {
+        tray_enqueue(TRAY_EVENT_RETRY);
     } else if (cmd == TRAY_MENU_QUIT) {
         tray_enqueue(TRAY_EVENT_QUIT);
     }

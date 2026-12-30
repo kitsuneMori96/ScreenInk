@@ -66,7 +66,9 @@ try {
     try {
         SwitchMode 1 $true
     } finally { [void][InkKeys]::UnregisterHotKey(0,102) }
-    Start-Sleep -Milliseconds 1500
+    if ([InkKeys]::Taken(0,65)) { throw 'unexpected retry before lifecycle event' }
+    SwitchMode 23 $false
+    SwitchMode 1 $true
     CheckMode $true
     SwitchMode 23 $false
     'hotkeys OK'

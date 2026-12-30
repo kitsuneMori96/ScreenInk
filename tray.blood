@@ -19,6 +19,7 @@ extern service TrayWin {
 pub const TRAY_EVENT_NONE: i32 = 0i32
 pub const TRAY_EVENT_TOGGLE: i32 = 1i32
 pub const TRAY_EVENT_QUIT: i32 = 2i32
+pub const TRAY_EVENT_RETRY: i32 = 3i32
 
 /// Publish readiness only after input and overlay setup.
 pub fn attach_tray(interactive: bool, mask: u32) needs { TrayWin } {

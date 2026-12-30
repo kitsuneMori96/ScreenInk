@@ -5,6 +5,8 @@ namespace screenink
 // Win32 hotkey details.
 
 extern service OverlayWin {
+    fn take_changes() -> i32 = "screenink_overlay_take_changes"
+    fn watch_title(enabled: i32) = "screenink_overlay_watch_title"
     fn claim() -> i32 = "screenink_overlay_claim"
     fn release() = "screenink_overlay_release"
     fn can_draw(host: u64) -> i32 = "screenink_overlay_can_draw"

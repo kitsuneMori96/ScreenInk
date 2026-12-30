@@ -125,13 +125,8 @@ pub const VK_OEM_4: u64 = 0xDBu64 // [
 pub const VK_OEM_6: u64 = 0xDDu64 // ]
 pub const VK_ESCAPE: u64 = 0x1Bu64
 
-/// Retry missing registrations even when no page watcher wakes the runner.
-pub const HOTKEY_RETRY_NS: u64 = 1_000_000_000u64
-
-/// How often (milliseconds) the overlay samples the foreground window/title to decide which
-/// page's ink to show. Small enough to feel instant after Alt+Tab/tab switches, cheap enough to
-/// wake the event loop only a few times per second while pass-through.
-pub const PAGE_POLL_MS: i64 = 120i64
+/// Foreground changes supersede title-only notifications in the Win32 queue.
+pub const FOREGROUND_CHANGED: i32 = 2i32
 
 /// Maximum number of inactive pages whose ink is remembered. Each page is saved when you leave
 /// it; the oldest page is dropped past this limit so long sessions keep bounded memory.

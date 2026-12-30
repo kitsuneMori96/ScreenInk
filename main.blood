@@ -55,7 +55,7 @@ pub fn main() -> u8 {
         let clean = true
         let hot_mask: u32 = HOTKEY_MASK_NONE
         let sc_mask: u32 = SHORTCUT_MASK_NONE
-        let last_hot_retry: u64 = 0u64
+        let watching = false
         // Pending real-usage sample: from the global mode hotkey until the first contact.
         let timing = InputTiming {}
         defer { if !clean { r.abort_turn() } }
@@ -82,19 +82,22 @@ pub fn main() -> u8 {
             let new_host = h != 0u64 && h != app.hot_handle
             if new_host {
                 TrayWin.handoff(h)
-                hot_mask = register_hotkeys(h, HOTKEY_MASK_NONE)
+                hot_mask = HOTKEY_MASK_NONE
                 // If Windows rejects the foreground hook, keep the HUD paper button available.
                 let _ = OverlayWin.start_paper_hotkey(h, HOTKEY_PAPER, VK_X.to_u32())
                 app.hot_handle = h
             }
             // Drain tray commands before applying mode changes so a tray click/menu toggle (or a
             // quit) is handled in the same outer turn.
+            let retry = false
             let tray_quit = false
             loop {
                 let ev = poll_tray_event()
                 if ev == TRAY_EVENT_NONE { break }
                 if ev == TRAY_EVENT_TOGGLE {
                     app.handle(.ToggleMode)
+                } else if ev == TRAY_EVENT_RETRY {
+                    retry = true
                 } else if ev == TRAY_EVENT_QUIT {
                     tray_quit = true
                     break
@@ -112,14 +115,22 @@ pub fn main() -> u8 {
                 sc_mask = SHORTCUT_MASK_NONE
                 timing.cancel()
             }
-            if h != 0u64 && (new_host || app.applied != app.interactive) {
-                // Mode switches mutate the live overlay in place: toggle click-through on the
-                // existing HWND and swap the drawing-only shortcut registrations. No window
-                // rebuild means the DComposition/D3D12 surface stays alive.
-                if new_host || app.interactive {
+            let change = OverlayWin.take_changes()
+            let switching = new_host || app.applied != app.interactive
+            let watch = app.needs_page_watch()
+            if h != 0u64 && (switching || change != 0i32 || retry || watching != watch) {
+                // Bind before sampling so a tab switch during setup cannot be missed.
+                OverlayWin.watch_title(if watch { 1i32 } else { 0i32 })
+                watching = watch
+                if watch || new_host {
                     let id = current_page_id(h)
-                    if id != 0u64 { app.handle(.Context { id }) }
+                    if id != 0u64 && id != app.page {
+                        app.handle(.Context { id })
+                        r.invalidate(Win {})
+                    }
                 }
+            }
+            if h != 0u64 && switching {
                 let applied = apply_overlay_mode(h, app.interactive)
                 if app.interactive && (!applied || OverlayWin.can_draw(h) == 0i32) {
                     app.handle(.ExitDrawing)
@@ -132,11 +143,6 @@ pub fn main() -> u8 {
                     return 2u8
                 }
                 timing.applied_at(ui.WindowHost.now_ns())
-                OverlayWin.paper_mode(if app.interactive { 1i32 } else { 0i32 })
-                if app.interactive {
-                    sc_mask = register_drawing_shortcuts(h, SHORTCUT_MASK_NONE)
-                }
-                last_hot_retry = r.now_ns()
                 if new_host {
                     attach_pen(h)
                     attach_icon(h)
@@ -146,24 +152,13 @@ pub fn main() -> u8 {
                 app.applied = app.interactive
                 if !new_host { r.invalidate(Win {}) }
             }
-            // Registration can fail transiently (for example a previous ScreenInk instance still
-            // sitting in its exit balloon or another app owning a combo). Retry only the missing
-            // bits about once a second so a later release is picked up without disturbing the
-            // combos that already work.
-            if h != 0u64 && h == app.hot_handle {
-                let hot_complete = hot_mask == HOTKEY_MASK_ALL
-                let sc_complete = !app.interactive || sc_mask == SHORTCUT_MASK_ALL
-                if !hot_complete || !sc_complete {
-                    let now = r.now_ns()
-                    let due = last_hot_retry == 0u64
-                        || (now >= last_hot_retry && now - last_hot_retry >= HOTKEY_RETRY_NS)
-                    if now != 0u64 && due {
-                        hot_mask = register_hotkeys(h, hot_mask)
-                        if app.interactive {
-                            sc_mask = register_drawing_shortcuts(h, sc_mask)
-                        }
-                        last_hot_retry = now
-                    }
+            if h != 0u64 && (switching || retry || change == FOREGROUND_CHANGED) {
+                if switching || retry {
+                    OverlayWin.paper_mode(if app.interactive { 1i32 } else { 0i32 })
+                }
+                if hot_mask != HOTKEY_MASK_ALL { hot_mask = register_hotkeys(h, hot_mask) }
+                if app.interactive && sc_mask != SHORTCUT_MASK_ALL {
+                    sc_mask = register_drawing_shortcuts(h, sc_mask)
                 }
             }
 
@@ -211,16 +206,8 @@ pub fn main() -> u8 {
             }
             if new_host { attach_tray(app.interactive, hot_mask) }
 
-            // Decide after tray commands, input and registration attempts for this turn.
-            let watch_page = app.needs_page_watch()
             if app.motion.running {
                 r.sh.every("glide", std.time.millis(GLIDE_MS), Msg.Glide { t: 0u64 })
-            }
-            if watch_page {
-                r.sh.every("page-watch", std.time.millis(PAGE_POLL_MS), Msg.PageTick)
-            } else if hot_mask != HOTKEY_MASK_ALL {
-                // Wake only for retry; no foreground query in blank standby.
-                r.sh.every("hotkey-retry", std.time.nanos(HOTKEY_RETRY_NS), Msg.PageTick)
             }
             let pump = r.begin_pre_shell()
             loop {
@@ -253,11 +240,6 @@ pub fn main() -> u8 {
                         if msg is .Glide { .. } {
                             app.handle(.Glide { t: r.now_ns() })
                             r.invalidate(Win {})
-                        } else if msg is .PageTick {
-                            let id = if watch_page { current_page_id(app.hot_handle) } else { 0u64 }
-                            if id != 0u64 {
-                                app.handle(.Context { id })
-                            }
                         } else if msg is .TogglePaperHotkey {
                             if OverlayWin.paper_allowed() != 0i32 {
                                 app.handle(.TogglePaper)

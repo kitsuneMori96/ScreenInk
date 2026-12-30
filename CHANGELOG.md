@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- 前台及标题事件替代页面轮询；全局与书写热键改为前台变化、模式切换或托盘「重试注册热键」时补注册，移除周期唤醒。
+
 - 透明穿透且 OneCommander 在前台时自动让出 `Alt+X`；进入书写或切走后恢复草稿纸快捷键。
 
 - 草稿纸改为可见网格查询、按需缓存和笔尾增量绘制，连续插值压感宽度，保留急转折和接触点。惯性平移按时间积分。修复一次擦除多笔后撤销不能恢复原顺序的问题。
@@ -27,7 +29,7 @@
 
 - 修复默认构建在 Surface Go 4415Y 启动时触发非法指令（`0xC000001D`）的问题。构建脚本默认采用 Blood 的 `generic` CPU 目标。
 
-- 空白穿透待命时停止每 120ms 查询前台页面，保留缺失热键的定时重试和跨页笔迹恢复。
+- 空白穿透待命时停止监听标题变化，保留跨页笔迹恢复。
 
 - 托盘与图形初始化并行，启动期间接收 `Alt+Z`，进入书写时同步前台页面。启动、热键冲突和退出采用短时自绘提示，移除系统气泡和退出时的固定等待。
 
@@ -47,7 +49,7 @@
 - 新增 `pen_tests.blood`，并补充压力笔宽映射、压力优先于速度、回退速度与压力经 `Msg` 传递的测试（共 27 个纯逻辑单测）
 - 分页规划测试：空/小文档单页、新笔画溢出新页、单笔超页抽样、超大笔前后笔画独立页、短笔画多页不超预算（共 29 个纯逻辑单测）
 - 应用图标：本地 Qwen-Image 生成石墨底 + 珊瑚红 S 形墨迹 + 白色笔尖图标，输出多尺寸 `assets/screenink.ico`；`scripts/build.ps1` 构建后把图标写入 exe 资源（ID 101），`win/icon_win.c` 在运行期给覆盖层窗口设置大/小图标（`icon.blood`）
-- 按窗口/标签页记忆批注：`win/page_win.c` + `page.blood` 用前台 HWND 与标题哈希作为页面 key；`main.blood` 每 120ms 轮询并通过 `Msg.Context` 交给 `App.switch_page`，切页自动显隐对应墨迹，最多保留 24 个非活动页（LRU，空页不保存）；工具/颜色/笔宽保持全局
+- 按窗口/标签页记忆批注：`win/page_win.c` + `page.blood` 用前台 HWND 与标题哈希作为页面 key；`main.blood` 收到前台或标题变化通知后通过 `Msg.Context` 交给 `App.switch_page`，切页自动显隐对应墨迹，最多保留 24 个非活动页（LRU，空页不保存）；工具/颜色/笔宽保持全局
 - 新增分页上下文单测：切页/回切、工具与颜色跨页保持、撤销/清空只影响当前页、LRU 淘汰（共 33 个纯逻辑单测）
 - OneNote 风格右上角精简胶囊 HUD：深色石墨底 + 珊瑚红强调，图标化按钮（画笔/橡皮选中态、细/中/粗三档笔宽、6 色圆点选中圈、撤销/重做/清空、一键回穿透），无文字标签但 `describe` 提供无障碍名称与快捷键；窄胶囊避开底部字幕/备注
 - 按页撤销/重做历史（上限 64 步）：`History` 拥有被移走的笔画，清空、橡皮擦除、落笔都可撤销/重做；`PageInk` 切页时连同历史一起保存；新增 `Msg.Redo`、`Msg.Size`、`Msg.SizeSmaller`、`Msg.SizeLarger` 与 `Ctrl+Y`、`[`/`]` 快捷键
@@ -63,7 +65,7 @@
 - 系统托盘：新增 `tray.blood` + `win/tray_win.c`，用隐藏顶层窗口承载 `Shell_NotifyIconW` 图标（复用 exe 内嵌图标 ID 101）；启动弹出托盘气泡提示运行方式，托盘提示随书写/穿透模式更新，左键单击切换模式，右键菜单包含「书写模式 (Alt+Z)」与「退出 ScreenInk」，双击只切换一次，Explorer 重启（`TaskbarCreated`）自动重加图标；托盘命令经队列 + `ui_win_post_wake` 交回主循环，切换仍走 `App.handle(.ToggleMode)`，退出前显示「ScreenInk 已退出」气泡并停留约 1.8 秒再移除图标；`main.blood` 首轮挂接托盘、模式切换同步托盘状态、退出 defer 移除；`package.blood` 增加 `screenink_tray_*` 符号并链接 `shell32`；进程外探针验证 `Shell_NotifyIconGetRect` 命中通知区、左键/菜单切换样式、菜单退出码 0 且退出气泡成功发出
 - 托盘快捷键提示：托盘悬停提示改为多行（CRLF）直接列出当前模式下的完整快捷键（模式切换、橡皮、画笔/橡皮/清空、撤销/重做、笔宽、颜色、`Esc` 回穿透），不再要求右键查看；启动气泡补充书写模式常用快捷键（`B/E/C`、`Ctrl+Z/Y`、`[ ]`、`1-6`、`Esc`）；右键菜单新增「快捷键说明」子菜单，灰显只读行完整列出全局热键（含备用 `Ctrl+Alt+D` / `Ctrl+Alt+E`）与书写模式快捷键；探针通过 `MN_GETHMENU` 核对主菜单与 8 条快捷键子菜单文本，并验证左键/菜单切换与 Down ×3 + Enter 退出
 - HUD 悬停快捷键提示：`view.blood` 把胶囊 19 个子节点建模为槽位（宽度/key/文案），鼠标或笔悬停在按钮/色点上时在其下方弹出快捷键 tooltip（`Pen [B]`、`Eraser [E / Ctrl+Alt+E]`、`Red [1]`、`Undo [Ctrl+Z]`、`Pass-through [Alt+Z]` 等），水平居中于控件并夹在屏幕边缘内；tooltip 绘制在 `overlay: true, blocks_input: false` 叠层中，不拦截点击/笔转发，文案与无障碍 `describe` 共用 `hud_slot_label`，颜色与尺寸分别放 `palette.blood`（`hud_tip_bg/border/text`）与 `config.blood`（`HUD_TIP_*`）；像素差分与截图探针验证悬停出现/切换/移开消失且按钮点击、落墨、撤销仍正常
-- 热键掩码式注册与节流重试：`overlay.register_hotkeys(hwnd, registered)` 与 `shortcut.register_drawing_shortcuts(host, registered)` 只补缺失位并返回掩码，`unregister_hotkeys` / `clear_drawing_shortcuts` 负责释放；主循环按 `HOTKEY_RETRY_NS = 1s` 节流重试未注册的全局与书写快捷键，退出 defer 在 `detach_tray` 的退出气泡等待之前先释放全部热键；新增 HUD 槽位中心与 tooltip 夹紧几何单测（共 54 个纯逻辑单测）
+- 热键掩码式注册与事件重试：`overlay.register_hotkeys(hwnd, registered)` 与 `shortcut.register_drawing_shortcuts(host, registered)` 只补缺失位并返回掩码，`unregister_hotkeys` / `clear_drawing_shortcuts` 负责释放；主循环按事件重试未注册的全局与书写快捷键，退出 defer 在 `detach_tray` 的退出气泡等待之前先释放全部热键；新增 HUD 槽位中心与 tooltip 夹紧几何单测（共 54 个纯逻辑单测）
 
 ### Changed
 

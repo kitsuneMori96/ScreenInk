@@ -24,6 +24,44 @@ extern void *ui_win_hwnd_for_host(uint64_t host);
 
 // This out-of-context hook runs on the UI thread that owns the overlay HWND.
 static HWINEVENTHOOK paper_hook;
+extern uint64_t ui_win_post_wake(uint64_t host);
+static HWINEVENTHOOK title_hook;
+static uint64_t event_host;
+static DWORD watched_thread;
+// Coalesce notifications on the runner thread. Foreground changes also retry hotkeys.
+enum { TITLE_CHANGED = 1, FOREGROUND_CHANGED = 2 };
+static int32_t pending_change;
+
+static void notify_change(int32_t change) {
+    int32_t previous = pending_change;
+    if (change > previous) pending_change = change;
+    if (!previous) (void)ui_win_post_wake(event_host);
+}
+
+int32_t screenink_overlay_take_changes(void) {
+    int32_t result = pending_change;
+    pending_change = 0;
+    return result;
+}
+
+static void CALLBACK title_changed(HWINEVENTHOOK hook, DWORD event, HWND hwnd,
+    LONG object, LONG child, DWORD thread, DWORD time) {
+    (void)event; (void)thread; (void)time;
+    if (hook == title_hook && object == OBJID_WINDOW && child == CHILDID_SELF &&
+        hwnd && hwnd == GetForegroundWindow()) notify_change(TITLE_CHANGED);
+}
+
+void screenink_overlay_watch_title(int32_t enabled) {
+    DWORD thread = enabled ? GetWindowThreadProcessId(GetForegroundWindow(), NULL) : 0;
+    if (thread == watched_thread) return;
+    if (title_hook) UnhookWinEvent(title_hook);
+    title_hook = NULL;
+    watched_thread = 0;
+    if (!thread) return;
+    title_hook = SetWinEventHook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE,
+        NULL, title_changed, 0, thread, WINEVENT_OUTOFCONTEXT);
+    if (title_hook) watched_thread = thread;
+}
 static HWND paper_hwnd;
 static UINT paper_id;
 static UINT paper_vk;
@@ -62,10 +100,16 @@ static void sync_paper_hotkey(void) {
 static void CALLBACK paper_foreground_changed(HWINEVENTHOOK hook, DWORD event, HWND hwnd,
     LONG object, LONG child, DWORD thread, DWORD time) {
     (void)event; (void)hwnd; (void)object; (void)child; (void)thread; (void)time;
-    if (hook == paper_hook && paper_hwnd) sync_paper_hotkey();
+    if (hook == paper_hook && paper_hwnd) {
+        sync_paper_hotkey();
+        notify_change(FOREGROUND_CHANGED);
+    }
 }
 
 void screenink_overlay_stop_paper_hotkey(void) {
+    screenink_overlay_watch_title(0);
+    pending_change = 0;
+    event_host = 0;
     if (paper_hook) UnhookWinEvent(paper_hook);
     paper_hook = NULL;
     if (paper_registered) UnregisterHotKey(paper_hwnd, paper_id);
@@ -78,6 +122,7 @@ int32_t screenink_overlay_start_paper_hotkey(uint64_t host, uint32_t id, uint32_
     screenink_overlay_stop_paper_hotkey();
     paper_hwnd = (HWND)ui_win_hwnd_for_host(host);
     if (!paper_hwnd) return 0;
+    event_host = host;
     paper_id = id;
     paper_vk = vk;
     paper_hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,

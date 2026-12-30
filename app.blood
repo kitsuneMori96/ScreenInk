@@ -73,8 +73,7 @@ pub enum Msg {
     Glide { t: u64 }
     /// Foreground page/window changed to `id` (0 means unknown and is ignored).
     Context { id: u64 }
-    /// Periodic poll tick from the shell timer; the main loop resolves it to `.Context`.
-    PageTick
+
 }
 
 /// One inactive page: ink (and its undo/redo history) is bound to the foreground window/page it
@@ -261,7 +260,6 @@ pub fn App.handle(mut a: App, move msg: Msg) {
         }
         .Up => { a.doc.pointer_up(); a.paper.stop() }
         .Context { id } => a.switch_page(id),
-        .PageTick => {}
     }
 }
 
