@@ -15,7 +15,7 @@ test "scaled desktop shares its logical width with pen hit testing" {
     assert approx_view(size.h, 799.0)
     let (left, _, right, _) = hud_bounds(size.w, .Closed)
     assert left > size.w * 0.5
-    assert approx_view(right, size.w - HUD_RIGHT + HUD_HIT_MARGIN)
+    assert approx_view(right, size.w - inkcore.HUD_RIGHT + HUD_HIT_MARGIN)
     assert approx_view(overlay_size(1366.0, 768.0, 96.0).h, 767.0)
 }
 

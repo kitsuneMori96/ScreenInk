@@ -10,9 +10,13 @@ namespace screenink
 // adapters (`register_hotkeys`, `register_drawing_shortcuts`, `apply_overlay_mode`, `attach_pen`,
 // `attach_icon`, `attach_tray`, `current_page_id`).
 
+/// Window key for the single overlay window.
+@derive(Copy, Eq, Show)
+pub struct Win {}
+
 /// Publishes the HUD hit rectangle to the pen shim while drawing; disables toolbar forwarding in
 /// pass-through mode.
-priv fn sync_pen_hud_hit(width: f32, interactive: bool, panel: HudPanel) needs { PenWin } {
+priv fn sync_pen_hud_hit(width: f32, interactive: bool, panel: inkcore.HudPanel) needs { PenWin } {
     if interactive {
         let (x0, y0, x1, y1) = hud_bounds(width, panel)
         set_pen_hud_rect(x0, y0, x1, y1)
@@ -21,14 +25,14 @@ priv fn sync_pen_hud_hit(width: f32, interactive: bool, panel: HudPanel) needs {
     }
 }
 
-priv fn sync_cursor(a: App) needs { PenWin } {
+priv fn sync_cursor(a: inkcore.App) needs { PenWin } {
     let pan = a.doc.is_panning() || a.paper.doc.is_panning()
     PenWin.cursor(if a.interactive { 1i32 } else { 0i32 },
         if a.grab && !a.doc.is_pen_eraser_held() { 1i32 } else { 0i32 },
         if a.doc.tool() is .Eraser { 1i32 } else { 0i32 },
         if pan { 1i32 } else { 0i32 }, a.paper.x, a.paper.y,
         if a.paper.visible { a.paper.w } else { 0.0 }, a.paper.h,
-        PAPER_GRIP, PAPER_EDGE, ERASER_RADIUS)
+        inkcore.PAPER_GRIP, inkcore.PAPER_EDGE, inkcore.ERASER_RADIUS)
 }
 
 /// Process entry point. Returns 0 on a normal close, 2 if the overlay could not be opened.
@@ -40,24 +44,24 @@ pub fn main() -> u8 {
         TrayWin.start()
         defer TrayWin.join()
         let failed = 0i32
-        let r = ui.app.Runner.open<Win, Msg>()
+        let r = ui.app.Runner.open<Win, inkcore.Msg>()
         defer r.close()
         defer TrayWin.detach(failed)
         defer OverlayWin.release()
         defer detach_pen()
         r.set_quit_policy(ui.app.QuitPolicy.Explicit)
         let screen = overlay_size(OverlayWin.metric(0i32), OverlayWin.metric(1i32), OverlayWin.metric(2i32))
-        let app = App.new()
+        let app = inkcore.App.new()
         app.doc.restore_brush(OverlayWin.load_brush())
         let saved_brush = app.doc.brush_code()
-        app.paper = Paper.new(screen.w, screen.h)
+        app.paper = inkcore.Paper.new(screen.w, screen.h)
         let opened = false
         let clean = true
         let hot_mask: u32 = HOTKEY_MASK_NONE
         let sc_mask: u32 = SHORTCUT_MASK_NONE
         let watching = false
         // Pending real-usage sample: from the global mode hotkey until the first contact.
-        let timing = InputTiming {}
+        let timing = inkcore.InputTiming {}
         defer { if !clean { r.abort_turn() } }
         // Release hotkeys before showing the exit OSD and closing the renderer.
         defer {
@@ -178,8 +182,8 @@ pub fn main() -> u8 {
                             }
                             app.handle(m)
                             if down_t != 0u64 && timing.started {
-                                let tool = if app.doc.tool() is .Eraser { TIMING_TOOL_ERASER } else { TIMING_TOOL_PEN }
-                                match timing.contact(down_t, TIMING_INPUT_PEN, tool) {
+                                let tool = if app.doc.tool() is .Eraser { inkcore.TIMING_TOOL_ERASER } else { inkcore.TIMING_TOOL_PEN }
+                                match timing.contact(down_t, inkcore.TIMING_INPUT_PEN, tool) {
                                     .Some(s) => log_timing_sample(s, ui.WindowHost.now_ns()),
                                     .None => {}
                                 }
@@ -207,7 +211,7 @@ pub fn main() -> u8 {
             if new_host { attach_tray(app.interactive, hot_mask) }
 
             if app.motion.running {
-                r.sh.every("glide", std.time.millis(GLIDE_MS), Msg.Glide { t: 0u64 })
+                r.sh.every("glide", std.time.millis(inkcore.GLIDE_MS), inkcore.Msg.Glide { t: 0u64 })
             }
             let pump = r.begin_pre_shell()
             loop {
@@ -250,10 +254,10 @@ pub fn main() -> u8 {
                             let previous_panel = app.panel
                             let was_interactive = app.interactive
                             let mode_trigger = match msg {
-                                .ToggleModeHotkey { id } => if id == HOTKEY_TOGGLE {
-                                    TIMING_TRIGGER_ALT_Z
-                                } else if id == HOTKEY_TOGGLE_ALT {
-                                    TIMING_TRIGGER_ALT_D
+                                .ToggleModeHotkey { id } => if id == inkcore.HOTKEY_TOGGLE {
+                                    inkcore.TIMING_TRIGGER_ALT_Z
+                                } else if id == inkcore.HOTKEY_TOGGLE_ALT {
+                                    inkcore.TIMING_TRIGGER_ALT_D
                                 } else {
                                     0u32
                                 },
@@ -272,8 +276,8 @@ pub fn main() -> u8 {
                                 }
                             }
                             if down_t != 0u64 && timing.started {
-                                let tool = if app.doc.tool() is .Eraser { TIMING_TOOL_ERASER } else { TIMING_TOOL_PEN }
-                                match timing.contact(down_t, TIMING_INPUT_MOUSE, tool) {
+                                let tool = if app.doc.tool() is .Eraser { inkcore.TIMING_TOOL_ERASER } else { inkcore.TIMING_TOOL_PEN }
+                                match timing.contact(down_t, inkcore.TIMING_INPUT_MOUSE, tool) {
                                     .Some(s) => log_timing_sample(s, ui.WindowHost.now_ns()),
                                     .None => {}
                                 }

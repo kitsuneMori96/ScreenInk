@@ -1,4 +1,4 @@
-namespace screenink
+namespace inkcore
 
 test "glide displacement is independent of frame spacing" {
     let a = App.new()

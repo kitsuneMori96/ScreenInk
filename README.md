@@ -83,23 +83,26 @@ pwsh -NoProfile -File scripts/build.ps1 -Task build -Dev
 
 手动调用 Blood 时，请先确保 `blood` 和 `clang` 在 `PATH` 中、设置 `BLOOD_CC`，并在已导入 MSVC 环境的终端里运行，否则链接阶段会报 `concurrenycsal.h resolves outside package root` 一类的错误。
 
+日常修改纯逻辑时用 `pwsh -NoProfile -File scripts/build.ps1 -Task core`。Blood 根据依赖复用通过的测试结果。`-Task test` 覆盖两个包，提交前仍运行默认完整流程。
+
 ## 项目结构
 
 ```
 main.blood          入口与组合根：ui.app.Runner 主循环、模式就地切换、热键/垫片/托盘首次挂接、热键位掩码与事件触发补注册、drain 托盘命令与笔事件队列、退出提示前释放热键并移除托盘
-app.blood           App 状态、Msg 定义、App.handle 纯状态迁移、分页墨迹记忆（LRU）
-config.blood        所有可调常量（窗口尺寸、笔宽三档参数、描边、压感死区/gamma/平滑、最小采样间距、HUD 命中边距、撤销上限、分页预算、热键、前台通知、HUD 尺寸）
+core/app.blood      App 状态、Msg 定义、App.handle 纯状态迁移、分页墨迹记忆（LRU）
+core/               inkcore 包：领域参数、调色板 RGB、压感与侧键解码、计时、纸张、视口和纯逻辑测试
+config.blood        窗口、热键和 HUD 配置
 page.blood          平台适配：当前前台窗口/标签页的页面 key（FFI 封装）
 win/page_win.c      平台垫片：前台窗口 HWND + 标题 FNV-1a 哈希作为页面 key，覆盖层为前台时保持上一 key
-palette.blood       调色板与 HUD 配色：INK_* 常量、ink_color、描边与 HUD Style 颜色
-ink.blood           墨迹领域模型与纯操作：InkDoc / Stroke / PageInk / History / InkPage，落笔、延伸（含静止压力更新）、擦除、撤销/重做、笔宽档位、压力曲线/平滑、临时橡皮、画布平移与世界坐标、分页规划
+palette.blood       调色板与 HUD 配色：ink_color、描边与 HUD Style 颜色
+core/ink.blood      墨迹领域模型与纯操作：InkDoc / Stroke / PageInk / History / InkPage，落笔、延伸（含静止压力更新）、擦除、撤销/重做、笔宽档位、压力曲线/平滑、临时橡皮、画布平移与世界坐标、分页规划
 render.blood        渲染适配：按 InkPage 把 InkDoc 画到 ui.canvas.Ctx（平移偏移、Catmull-Rom 二次贝塞尔平滑、深色描边 + 本色两层，单点画圆点）
 input.blood         输入适配：鼠标 ui.InputEvent → Msg；笔事件队列 → Msg（逐样本携带自身压力与侧键标志）
 view.blood          视图：画布、快捷键绑定、右上角精简胶囊 HUD（自绘图标/色点/笔宽档位、悬停/选中/置灰反馈、悬停快捷键 tooltip、hud_bounds 命中矩形与槽位几何）
 overlay.blood       平台适配：OverlayHud 规格、运行期点击穿透切换与全局热键掩码式注册/释放
 shortcut.blood      平台适配：书写模式快捷键（B/E/A或C/Ctrl+Z/Ctrl+Y/[/]/1-6/Esc）掩码式注册与释放
-pen.blood           平台适配：Win32 压感 FFI 封装、无损事件队列读取、压力归一化与侧键标志解码
-timing.blood        纯状态机与日志 FFI：记录全局模式热键到首个接触的延迟
+pen.blood           平台适配：Win32 压感 FFI 封装、无损事件队列读取
+timing.blood        日志 FFI：记录全局模式热键到首个接触的延迟
 win/timing_win.c    平台垫片：向 %LOCALAPPDATA%\ScreenInk\input-timing.log 追加 UTF-16LE 首笔延迟记录
 icon.blood          平台适配：给覆盖层窗口挂上嵌入的应用图标
 tray.blood          平台适配：系统托盘图标 FFI 封装（挂接/状态更新/移除/命令队列读取）
@@ -109,7 +112,7 @@ win/shortcut_win.c  平台垫片：在非激活覆盖层窗口上 RegisterHotKey
 win/overlay_win.c   平台垫片：在现有覆盖层 HWND 上运行期增删 WS_EX_LAYERED | WS_EX_TRANSPARENT（不重建窗口）
 win/icon_win.c      平台垫片：加载 exe 内嵌图标资源（ID 101）并 WM_SETICON 到覆盖层窗口
 assets/             应用图标（screenink.ico 多尺寸 + PNG 源图）
-*_tests.blood       纯逻辑单元测试（ink / palette / app / pen / view / timing），不依赖窗口宿主
+*_tests.blood       根包调色板和视图单元测试，不打开窗口
 scripts/build.ps1   可复现的 check / test / lint / build 脚本；build 后把 PE 子系统改为 Windows GUI 并嵌入 assets/screenink.ico
 docs/               架构说明与路线图
 ```

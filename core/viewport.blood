@@ -1,4 +1,4 @@
-namespace screenink
+namespace inkcore
 
 // Segment ranges include both endpoints. A tap has first == last.
 @derive(Copy)

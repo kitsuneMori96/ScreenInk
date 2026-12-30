@@ -14,7 +14,8 @@
       MSVC:   existing INCLUDE/LIB, vswhere, well-known Build Tools / Visual Studio paths
 
 .PARAMETER Task
-    all (default), check, test, pen, lint, build, or run. `all` = check, test, lint, build.
+    all (default), check, test, core, pen, lint, build, or run. `all` = check, test, lint, build.
+    core selects the pure inkcore package, without UI or native adapter tests.
     pen compiles and runs only the native pen regression with Clang.
     quick builds a dev executable without GUI subsystem or icon processing.
 
@@ -25,7 +26,7 @@
     Build output. The quick task defaults to a separate executable in the system temp directory.
 
 .PARAMETER TestFilter
-    Blood test name substring. Only valid with -Task test.
+    Blood test name substring. Only valid with -Task test or core.
 
 .EXAMPLE
     pwsh -NoProfile -File scripts/build.ps1
@@ -33,7 +34,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('all', 'check', 'test', 'pen', 'lint', 'build', 'quick', 'run')]
+    [ValidateSet('all', 'check', 'test', 'core', 'pen', 'lint', 'build', 'quick', 'run')]
     [string]$Task = 'all',
     [string]$Blood = '',
     [string]$OutFile = '',
@@ -44,7 +45,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $clock = [Diagnostics.Stopwatch]::StartNew()
-if ($TestFilter -and $Task -ne 'test') { throw '-TestFilter requires -Task test' }
+if ($TestFilter -and $Task -notin 'test','core') { throw '-TestFilter requires -Task test or core' }
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -186,7 +187,8 @@ function Invoke-Blood {
 }
 
 function Invoke-ProjectLint {
-    $files = Get-ChildItem -LiteralPath $repoRoot -Filter '*.blood' -File | Sort-Object Name | ForEach-Object { $_.Name }
+    $files = @(Get-ChildItem -LiteralPath $repoRoot,"$repoRoot/core" -Filter '*.blood' -File |
+        ForEach-Object { [IO.Path]::GetRelativePath($repoRoot, $_.FullName).Replace('\', '/') } | Sort-Object)
     if ($files.Count -eq 0) { throw 'No .blood files found to lint.' }
     Invoke-Blood -Arguments (@('lint') + $files)
 }
@@ -355,8 +357,9 @@ if (-not (Test-Path -LiteralPath (Join-Path $repoRoot '.blood'))) {
 foreach ($t in $tasks) {
     switch ($t) {
         'check' { Invoke-Blood -Arguments @('check') }
-        'test'  {
+        { $_ -in 'test','core' } {
             $testArgs = @('test')
+            if ($t -eq 'core') { $testArgs += 'core' }
             if ($TestFilter) { $testArgs += @('-k', $TestFilter) }
             Invoke-Blood -Arguments $testArgs
         }

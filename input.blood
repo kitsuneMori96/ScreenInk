@@ -8,16 +8,16 @@ namespace screenink
 /// Canvas mouse handling: left-button drag draws (or erases, depending on the active tool).
 /// Mouse input has no pressure and no pen side buttons; pen gestures are translated from the
 /// shim queue instead. Other buttons and key/text input are passed through untouched.
-pub fn canvas_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
+pub fn canvas_reply(move e: ui.InputEvent) -> ui.Reply<inkcore.Msg> {
     let x = e.x
     let y = e.y
     let t = e.time_ns
-    let pen = PenMods {}
+    let pen = inkcore.PenMods {}
     match move e.kind {
-        .Down { button: .Left, .. } => .Send(Msg.Down { x, y, t, pressure: .None, pen }),
-        .Move => .Send(Msg.Move { x, y, t, pressure: .None, pen }),
-        .Up { .. } => .Send(Msg.Up),
-        .Cancel => .Send(Msg.Up),
+        .Down { button: .Left, .. } => .Send(inkcore.Msg.Down { x, y, t, pressure: .None, pen }),
+        .Move => .Send(inkcore.Msg.Move { x, y, t, pressure: .None, pen }),
+        .Up { .. } => .Send(inkcore.Msg.Up),
+        .Cancel => .Send(inkcore.Msg.Up),
         _ => .Pass
     }
 }
@@ -29,18 +29,18 @@ pub fn pen_event_count() -> u32 needs { PenWin } {
 
 /// Translates queued pen event `index` into the same `Msg` stream mouse input produces, carrying
 /// the sample's own pressure and side-button flags. Returns `None` for unknown event kinds.
-pub fn pen_event_msg(index: u32) -> Option<Msg> needs { PenWin } {
+pub fn pen_event_msg(index: u32) -> Option<inkcore.Msg> needs { PenWin } {
     let kind = PenWin.queue_kind(index)
     let t = PenWin.queue_time(index)
     let x = PenWin.queue_x(index)
     let y = PenWin.queue_y(index)
-    let pressure = normalize_pressure(PenWin.queue_pressure(index))
-    let pen = decode_pen_mods(PenWin.queue_flags(index))
+    let pressure = inkcore.normalize_pressure(PenWin.queue_pressure(index))
+    let pen = inkcore.decode_pen_mods(PenWin.queue_flags(index))
     match kind {
-        PEN_KIND_DOWN => .Some(Msg.Down { x, y, t, pressure, pen }),
-        PEN_KIND_MOVE => .Some(Msg.Move { x, y, t, pressure, pen }),
-        PEN_KIND_TOGGLE => .Some(Msg.ToggleGrab),
-        PEN_KIND_UP => .Some(Msg.PenLift { t }),
+        PEN_KIND_DOWN => .Some(inkcore.Msg.Down { x, y, t, pressure, pen }),
+        PEN_KIND_MOVE => .Some(inkcore.Msg.Move { x, y, t, pressure, pen }),
+        PEN_KIND_TOGGLE => .Some(inkcore.Msg.ToggleGrab),
+        PEN_KIND_UP => .Some(inkcore.Msg.PenLift { t }),
         _ => .None
     }
 }

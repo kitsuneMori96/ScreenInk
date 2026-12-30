@@ -44,23 +44,23 @@ pwsh -NoProfile -File scripts/build.ps1 -Task build -Dev   # -O0 且保留 dbg �
 
 ### 文件与命名
 
-- 所有源文件使用 `namespace screenink`，放在仓库根目录；同包同命名空间下，兄弟文件可直接用短名调用 `priv` 自由函数。
+- 根目录用 `namespace screenink`，`core/` 用 `namespace inkcore`。根包通过 `inkcore.` 访问公开接口。
 - 文件名、函数名、字段名用 `snake_case`；类型与枚举变体用 `UpperCamelCase`；测试文件统一 `*_tests.blood`。
 - 某个前缀的文件达到 3 个及以上时，再折叠进同名子目录（Blood 风格指南建议），目前保持扁平。
 - 单个文件只承担一个职责；文件顶部写一段简短注释说明边界。
 
 ### 分层与依赖方向
 
-1. `config.blood`、`palette.blood`、`ink.blood`：纯数据与规则。`ink.blood` 不接触窗口宿主、输入事件或画布；`palette.blood` 只做 id → `ui.Color`。
-2. `render.blood`、`input.blood`、`overlay.blood`、`shortcut.blood`、`pen.blood`、`tray.blood`、`view.blood`、`win/*.c`：适配层。只做格式转换与平台调用，不写领域规则。`pen.blood` 是 Win32 笔输入 FFI 边界，`win/pen_win.c` 只负责子类化生命周期、`WM_POINTER` 到无损事件队列的转换、HUD 转发与零压力接触状态机；`tray.blood` + `win/tray_win.c` 只负责托盘图标、提示、菜单与命令队列；`shortcut.blood` + `win/shortcut_win.c` 只负责书写模式快捷键热键的注册与释放；`overlay.blood` + `win/overlay_win.c` 只负责覆盖层窗口规格与运行期点击穿透样式；笔宽曲线等规则留在 `ink.blood`。
-3. `app.blood`：`Msg`、`App` 和唯一的纯状态迁移函数 `App.handle`。
+1. `core/` 保存纯数据与规则，禁止依赖 UI 和原生 FFI。`core/palette.blood` 提供颜色 id 和 RGB，根目录 `palette.blood` 转换为 `ui.Color`。
+2. `render.blood`、`input.blood`、`overlay.blood`、`shortcut.blood`、`pen.blood`、`tray.blood`、`view.blood`、`win/*.c`：适配层。只做格式转换与平台调用，不写领域规则。`pen.blood` 是 Win32 笔输入 FFI 边界，`win/pen_win.c` 只负责子类化生命周期、`WM_POINTER` 到无损事件队列的转换、HUD 转发与零压力接触状态机；`tray.blood` + `win/tray_win.c` 只负责托盘图标、提示、菜单与命令队列；`shortcut.blood` + `win/shortcut_win.c` 只负责书写模式快捷键热键的注册与释放；`overlay.blood` + `win/overlay_win.c` 只负责覆盖层窗口规格与运行期点击穿透样式；笔宽曲线等规则留在 `core/ink.blood`。
+3. `core/app.blood`：`Msg`、`App` 和唯一的纯状态迁移函数 `App.handle`。
 4. `main.blood`：组合根与 `ui.app.Runner` 主循环，不承载业务规则。
 
-禁止反向依赖：`ink.blood` 不得引用 `ui.WindowHost`、`ui.InputEvent` 或 `Msg`；适配层不得绕过 `App.handle` 直接改 `App` 字段。
+禁止反向依赖：`core/ink.blood` 不得引用 `ui.WindowHost`、`ui.InputEvent` 或 `Msg`；适配层不得绕过 `App.handle` 直接改 `App` 字段。
 
 ### 状态与消息
 
-- 所有用户可见的状态变化都走 `App.handle`；新增消息先加 `Msg` 变体、在 `handle` 中补分支，再在 `app_tests.blood` 补测试。
+- 所有用户可见的状态变化都走 `App.handle`；新增消息先加 `Msg` 变体、在 `handle` 中补分支，再在 `core/app_tests.blood` 补测试。
 - 工具、颜色、当前笔迹、撤销/清空规则属于 `InkDoc`；模式、热键句柄、窗口模式记录属于 `App`。
 - 枚举用 `@derive(Copy, Eq, Show)`；跨文件使用的字段和函数标 `pub`，仅本文件使用的辅助函数标 `priv`（私有方法留在本文件内，由公开方法或同文件自由函数调用）。
 
@@ -80,7 +80,7 @@ pwsh -NoProfile -File scripts/build.ps1 -Task build -Dev   # -O0 且保留 dbg �
 
 - 纯逻辑（领域运算、状态迁移、调色板）都要有单元测试，放在对应 `*_tests.blood`；测试不得打开窗口或依赖系统状态。
 - 测试名用英文小写行为描述（如 `undo removes one stroke at a time and ends the gesture`），一个测试只验证一类行为。
-- 浮点比较用容差（`ink_tests.blood` 的 `approx`；其他测试文件的辅助函数因同命名空间不重名，分别叫 `approx_app`、`approx_pen`），不要直接 `==` 字面量。
+- 浮点比较用容差（`core/ink_tests.blood` 的 `approx`；其他测试文件的辅助函数因同命名空间不重名，分别叫 `approx_app`、`approx_pen`），不要直接 `==` 字面量。
 - 修 bug 先写能复现的失败测试，再修到通过。
 - 涉及窗口、热键、透明穿透、压感的改动无法自动测时，在提交信息或 PR 中贴出实机验证步骤与结果（窗口样式、探针场景、截图路径等）。压感可用 `CreateSyntheticPointerDevice(PT_PEN, ...)` + `InjectSyntheticPointerInput` 注入合成笔做端到端探针，不需要真实数位板；触摸误触场景可用同法注入 `PT_TOUCH`。
 

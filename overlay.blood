@@ -71,12 +71,12 @@ pub fn register_hotkeys(hwnd: u64, registered: u32) -> u32 needs { ui.WindowHost
     let ctrl_alt = ui.engine.mac_mod_bits(ui.Mods { cmd: true, opt: true }).to_u64()
     let mask = registered
     if (mask & HOTKEY_MASK_TOGGLE) == 0u32 {
-        if ui.WindowHost.register_hotkey(hwnd, HOTKEY_TOGGLE.to_u64(), VK_Z, alt) != 0u64 {
+        if ui.WindowHost.register_hotkey(hwnd, inkcore.HOTKEY_TOGGLE.to_u64(), VK_Z, alt) != 0u64 {
             mask = mask | HOTKEY_MASK_TOGGLE
         }
     }
     if (mask & HOTKEY_MASK_TOGGLE_ALT) == 0u32 {
-        if ui.WindowHost.register_hotkey(hwnd, HOTKEY_TOGGLE_ALT.to_u64(), VK_D, ctrl_alt) != 0u64 {
+        if ui.WindowHost.register_hotkey(hwnd, inkcore.HOTKEY_TOGGLE_ALT.to_u64(), VK_D, ctrl_alt) != 0u64 {
             mask = mask | HOTKEY_MASK_TOGGLE_ALT
         }
     }
@@ -98,8 +98,8 @@ pub fn register_hotkeys(hwnd: u64, registered: u32) -> u32 needs { ui.WindowHost
 pub fn unregister_hotkeys(hwnd: u64) needs { ui.WindowHost } {
     // Ignoring failures is intentional: a combo that was never registered (owned by another app)
     // simply has nothing to release.
-    let _ = ui.WindowHost.unregister_hotkey(hwnd, HOTKEY_TOGGLE.to_u64())
-    let _ = ui.WindowHost.unregister_hotkey(hwnd, HOTKEY_TOGGLE_ALT.to_u64())
+    let _ = ui.WindowHost.unregister_hotkey(hwnd, inkcore.HOTKEY_TOGGLE.to_u64())
+    let _ = ui.WindowHost.unregister_hotkey(hwnd, inkcore.HOTKEY_TOGGLE_ALT.to_u64())
     let _ = ui.WindowHost.unregister_hotkey(hwnd, HOTKEY_ERASER.to_u64())
     let _ = ui.WindowHost.unregister_hotkey(hwnd, HOTKEY_ERASER_ALT.to_u64())
 }

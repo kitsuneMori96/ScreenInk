@@ -3,33 +3,7 @@ namespace screenink
 pub fn paper_bg() -> ui.Color { ui.Color.srgb(32u8, 32u8, 32u8, 1.0) }
 pub fn paper_grid() -> ui.Color { ui.Color.srgb(41u8, 62u8, 72u8, 1.0) }
 
-// Ink palette. Stroke stores a compact color id (`u8`), UI buttons and tests refer to the named
-// constants below, and `ink_color` is the only place that maps an id to a concrete `ui.Color`.
-// Keep the constants in sync with the match arms in `ink_color`.
-
-pub const INK_RED: u8 = 0u8
-pub const INK_YELLOW: u8 = 1u8
-pub const INK_GREEN: u8 = 2u8
-pub const INK_CYAN: u8 = 3u8
-pub const INK_BLUE: u8 = 4u8
-pub const INK_WHITE: u8 = 5u8
-
-/// Number of selectable colors (ids `0..INK_COUNT`).
-pub const INK_COUNT: u8 = 6u8
-
-/// Resolves a palette id to its opaque color; unknown ids fall back to red.
-pub fn ink_rgb(ink: u8) -> u32 {
-    match ink {
-        1u8 => 0xffcc00u32
-        2u8 => 0x34c759u32
-        3u8 => 0x00c7beu32
-        4u8 => 0x32adffu32
-        5u8 => 0xffffffu32
-        _ => 0xff3b30u32
-    }
-}
-
-pub fn ink_color(ink: u8) -> ui.Color { ui.Color.from_rgb(ink_rgb(ink), 1.0) }
+pub fn ink_color(ink: u8) -> ui.Color { ui.Color.from_rgb(inkcore.ink_rgb(ink), 1.0) }
 
 /// Dark halo painted underneath every stroke so thin ink stays readable on both white slides
 /// and dark video backgrounds.

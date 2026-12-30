@@ -6,16 +6,16 @@ Start here: `README.md`（功能/操作/限制）、`CONTRIBUTING.md`（约定/�
 
 ## 命令
 
-- 内循环：`pwsh -NoProfile -File scripts/build.ps1 -Task test`
+- 纯逻辑快速验证：`pwsh -NoProfile -File scripts/build.ps1 -Task core`；涵盖两个包的内循环：`pwsh -NoProfile -File scripts/build.ps1 -Task test`
 - 收尾（提交前必须全绿）：`pwsh -NoProfile -File scripts/build.ps1`（check + test + lint + build）
-- 单步：`-Task check | test | lint | build | run`；`-Dev` 为 `-O0` 且保留 `dbg`
+- 单步：`-Task check | test | core | lint | build | run`；`-Dev` 为 `-O0` 且保留 `dbg`
 - 不要直接裸跑 `blood build`/`blood test` 除非已导入 MSVC 环境；脚本自动发现 Blood、Clang 和 x64 工具链，非标准布局回退到 `vcvars64.bat`
 
-## 模块地图（都在 `namespace screenink`）
+## 模块地图（根包 `screenink`，纯逻辑包 `core/` 使用 `inkcore`）
 
 - `main.blood`：组合根 + `ui.app.Runner` 主循环；首轮挂接全局热键/书写快捷键/穿透样式/压感/HUD 命中矩形/图标/托盘，之后模式切换就地切样式与快捷键/命中矩形/托盘提示并 `invalidate`，不重建 overlay；全局/书写热键用注册掩码记录，前台变化、模式切换或托盘手动重试时补缺位，退出 defer 在 `TrayWin.detach` 之前先 `clear_drawing_shortcuts()` + `unregister_hotkeys()`（避免 1.1s 退出提示占住 `Alt+Z`）；每轮外层先消费托盘命令（切换走 `App.handle`，退出跳出主循环由 defer 移除托盘并显示退出提示），再把笔事件队列整批 drain 进 `App.handle` 后只 `invalidate` 一次
-- `app.blood`：`Msg`、`App`、`App.handle`（唯一的状态迁移入口，纯函数，可单测）、按页 `PageInk` 记忆（LRU 24）
-- `ink.blood`：`InkDoc`/`Stroke`/`PageInk`/`History` 领域模型和纯操作（落笔、延伸含静止/点按加压更新最新点宽度、擦除、撤销/重做、可撤销清空、三档笔宽、压力曲线/EMA、临时橡皮、画布 pan 与世界坐标、采样步长）
+- `core/app.blood`：`Msg`、`App`、`App.handle`（唯一的状态迁移入口，纯函数，可单测）、按页 `PageInk` 记忆（LRU 24）
+- `core/ink.blood`：`InkDoc`/`Stroke`/`PageInk`/`History` 领域模型和纯操作（落笔、延伸含静止/点按加压更新最新点宽度、擦除、撤销/重做、可撤销清空、三档笔宽、压力曲线/EMA、临时橡皮、画布 pan 与世界坐标、采样步长）
 - `render.blood`：`InkDoc` → `ui.canvas.Ctx`（应用 pan、Catmull-Rom 二次贝塞尔平滑、深色描边 + 本色两层、单点圆点）
 - `input.blood`：鼠标 `ui.InputEvent` → `Msg`（`None` 压力、无侧键）；`pen_event_msg` 把笔事件队列逐条转成 `Msg`（样本自带压力与侧键标志）
 - `view.blood`：画布、快捷键绑定、顶部居中胶囊 HUD（自绘图标/色点/笔宽档位、外层带样式 `col` 承载悬停/按下/选中底色、胶囊 `on_input` 吞间隙事件）、19 槽位建模（`HUD_SLOT_*`/`hud_slot_width/key/label`/`hud_slot_center_x`）与悬停快捷键 tooltip（`hud_tip_x/y`、`show_hud_tip`，`overlay: true, blocks_input: false`；文案与 `describe` 共用 `hud_slot_label`）、`hud_bounds()` 命中矩形
@@ -23,16 +23,16 @@ Start here: `README.md`（功能/操作/限制）、`CONTRIBUTING.md`（约定/�
 - `shortcut.blood`：书写模式快捷键 FFI 封装（`extern service ShortcutWin`：`register/clear`）；`register_drawing_shortcuts(host, registered) -> u32` 掩码式补注册（`SHORTCUT_MASK_*`，14 位）、`clear_drawing_shortcuts()` 释放；书写模式注册为系统热键、穿透与退出时释放
 - `win/shortcut_win.c`：快捷键垫片；对 `OverlayHud` 窗口直接 `RegisterHotKey`（id 10..23），绕开 `ui` 每窗 16 个热键上限；依赖 `ui` 的 C 符号 `ui_win_hwnd_for_host`
 - `win/overlay_win.c`：点击穿透垫片；对现有覆盖层 HWND 用 `SetWindowLongPtrW(GWL_EXSTYLE)` 增删 `WS_EX_LAYERED | WS_EX_TRANSPARENT` 并 `SetWindowPos(SWP_FRAMECHANGED)`；依赖 `ui_win_hwnd_for_host`，由 `package.blood` 根包 `ffi` 编译并链接 `user32`
-- `pen.blood`：Win32 笔输入 FFI 封装（`extern service PenWin`：`attach/detach/set_hud_rect/queue_len/queue_kind/queue_time/queue_x/queue_y/queue_pressure/queue_flags/queue_consume`）、压力归一化、`decode_pen_mods`
+- `pen.blood`：Win32 笔输入 FFI 封装（`extern service PenWin`：`attach/detach/set_hud_rect/queue_len/queue_kind/queue_time/queue_x/queue_y/queue_pressure/queue_flags/queue_consume`）；压力归一化、`decode_pen_mods` 在 `core/pen.blood`
 - `win/pen_win.c`：覆盖层窗口子类化垫片；`WM_POINTER` 笔输入（含 `GetPointerPenInfoHistory` 历史回放）按样本写入 512 项无损队列（逻辑坐标、QPC 时间戳、原始压力、侧键标志）并 `ui_win_post_wake` 唤醒主循环；HUD 矩形内接触/悬停转发为鼠标消息；零压力接触状态机（缓冲 64 点：压力上升回放落笔，80ms + 6px 转平移，短按忽略）；第一侧键临时橡皮 / `THIRDBUTTON` 平移；吞掉 `PT_TOUCH` 与接触/手势期无按键鼠标移动；依赖 `ui` 的 C 符号 `ui_win_hwnd_for_host`/`blood_ui_now_ns`/`blood_ui_ui_scale`/`ui_win_post_wake`，由 `package.blood` 根包 `ffi` 编译并链接 `user32`
 - `tray.blood`：系统托盘 FFI 封装（`extern service TrayWin`：`attach/detach/set_state/poll_event`）与 `TRAY_EVENT_TOGGLE/QUIT` 常量
 - `win/tray_win.c`：托盘垫片；隐藏顶层窗口 `ScreenInkTrayWindowClass` + `Shell_NotifyIconW`（ID 101 图标、悬停多行完整快捷键模式 tooltip、独立控制线程与 win/osd_win.h 自绘状态提示、左键切换、右键 `TPM_RETURNCMD` 菜单与「快捷键说明」灰显子菜单、`TaskbarCreated` 重加图标、命令队列 + `ui_win_post_wake`）；退出时先删图标，OSD 与宿主清理并行；依赖 `ui` 的 C 符号 `ui_win_post_wake`，由 `package.blood` 根包 `ffi` 编译并链接 `user32`/`shell32`
-- `config.blood`：所有可调常量（笔宽三档、描边、压感死区/gamma/平滑、最小采样间距、HUD 命中边距、撤销上限、分页预算、热键 id/VK、`FOREGROUND_CHANGED`、HUD 尺寸与 `HUD_TIP_*` tooltip 尺寸）；`palette.blood`：`INK_*`、`ink_color`、描边与 HUD 配色（含 `hud_tip_bg/border/text`）
-- `ink_tests.blood` / `palette_tests.blood` / `app_tests.blood` / `pen_tests.blood` / `view_tests.blood`：纯逻辑单测（同命名空间，各文件容差辅助函数不能重名：`approx`/`approx_app`/`approx_pen`/`approx_view`）
+- `config.blood`：平台常量；`core/config.blood` 保存领域参数（笔宽三档、描边、压感死区/gamma/平滑、最小采样间距、HUD 命中边距、撤销上限、分页预算、热键 id/VK、`FOREGROUND_CHANGED`、HUD 尺寸与 `HUD_TIP_*` tooltip 尺寸）；`palette.blood`：`INK_*`、`ink_color`、描边与 HUD 配色（含 `hud_tip_bg/border/text`）
+- `core/ink_tests.blood` / `palette_tests.blood` / `core/app_tests.blood` / `core/pen_tests.blood` / `view_tests.blood`：纯逻辑单测（同包内各文件容差辅助函数不能重名：`approx`/`approx_app`/`approx_pen`/`approx_view`）
 
 ## 改动规则
 
-- 新行为先加到正确的层：领域规则进 `ink.blood`，新 `Msg` + `App.handle` 分支进 `app.blood`，平台细节进 `overlay.blood`/`input.blood`/`main.blood`。不要让 `ink.blood` 依赖 UI/窗口宿主。
+- 新行为先加到正确的层：领域规则进 `core/ink.blood`，新 `Msg` + `App.handle` 分支进 `core/app.blood`，平台细节进 `overlay.blood`/`input.blood`/`main.blood`。不要让 `core/ink.blood` 依赖 UI/窗口宿主。
 - 新 `Msg`、领域操作必须补 `*_tests.blood` 测试；修 bug 先写复现测试。测试不打开窗口。
 - 常量进 `config.blood`，颜色进 `palette.blood`，不散落魔法数字。
 - 跨文件需要才标 `pub`，其余 `priv`；私有方法只在本文件用。
@@ -47,7 +47,7 @@ Start here: `README.md`（功能/操作/限制）、`CONTRIBUTING.md`（约定/�
 - `Vec.pop` / `Vec.remove` 会 `fails { std.NotFound }`；清空 `mut Vec` 用 `for x in move std.mem.take(mut xs)`；`slice(0, n-1)` 返回新 `Vec`。
 - 浮点字段不能 `@derive(Eq)`；`@derive(Copy)` 结构体超过 64 字节会被 lint 提示。
 - 依赖 `ui` 的 C 壳在 Windows 上需要 MSVC 的 `INCLUDE`/`LIB` 环境，`blood test` 链接同样需要。
-- `blood lint` 不加参数会附带大量依赖包的提示；只 lint 本仓库文件：`blood lint *.blood`（脚本已如此处理）。
+- `blood lint` 不加参数会附带大量依赖包的提示；只 lint 本仓库文件：根目录及 `core/` 的 `.blood` 文件（脚本已如此处理）。
 - `blood build` 默认 release 会去掉 `dbg`，调试用 `--dev` 或 `blood run`。
 - Blood 文档示例有时落后于编译器（例如 `ui.app.run` 的 `on` 签名），以 `blood check` 提示和 `.blood/pkgs/` 里的实际源码为准。
 - 压感 `extern service PenWin` 的调用方需要 `needs { PenWin }` 或在 `main` 里 `provide { PenWin } { ... }`；`main` 用多服务列表 `provide { ui.WindowHost, PenWin, IconWin, TrayWin, PageWin, ShortcutWin, OverlayWin } { ... }`。`Runner.window_handle` / `overlay.register_hotkeys` 的参数是不透明宿主令牌，不是 HWND，垫片内部用 `ui_win_hwnd_for_host` 解析。改 `win/pen_win.c` 时不要引入 `bool` 以外的 C23 特性假设（独立用旧版 cl 调试时需手动补 `<stdbool.h>`）；真实 `pen_debug.log` 之类的临时日志绝不能提交。

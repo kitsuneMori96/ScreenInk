@@ -1,4 +1,4 @@
-namespace screenink
+namespace inkcore
 
 @derive(Copy, Eq)
 priv enum PaperGrip { Idle, Move, Resize, Ink }

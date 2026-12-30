@@ -1,4 +1,4 @@
-namespace screenink
+namespace inkcore
 
 // Raw Win32 pressure normalization tests. The FFI call itself needs a live overlay window and a
 // pen, but the conversion boundary is pure and can be pinned here.

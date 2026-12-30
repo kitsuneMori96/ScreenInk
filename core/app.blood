@@ -1,4 +1,4 @@
-namespace screenink
+namespace inkcore
 
 @derive(Copy)
 pub struct Motion {
@@ -28,10 +28,6 @@ priv fn Motion.sample(mut m: Motion, x: f32, y: f32, t: u64) {
     m.y = y
     m.t = t
 }
-
-/// Window key for the single overlay window.
-@derive(Copy, Eq, Show)
-pub struct Win {}
 
 /// Pen side buttons reported with one pointer event: the first side button temporarily holds
 /// the eraser, the second side button drags the canvas.

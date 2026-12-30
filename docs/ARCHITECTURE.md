@@ -32,16 +32,16 @@
                      main.blood（Runner 循环，组合以上所有）
 ```
 
-- **领域层**：`config.blood`（常量）、`palette.blood`（颜色 id ↔ `ui.Color`）、`ink.blood`（`InkDoc` 与全部墨迹规则）。`ink.blood` 不引用 `Msg`、`ui.WindowHost`、`ui.InputEvent` 或画布。
+- **领域层**：`config.blood`（常量）、`palette.blood`（颜色 id ↔ `ui.Color`）、`core/ink.blood`（`InkDoc` 与全部墨迹规则）。`core/ink.blood` 不引用 `Msg`、`ui.WindowHost`、`ui.InputEvent` 或画布。
 - **适配层**：`render.blood` 按 `InkPage` 把 `InkDoc` 画到 `ui.canvas.Ctx`（应用世界→屏幕平移偏移，用 Catmull-Rom 切线的二次贝塞尔平滑笔迹）；`input.blood` 把鼠标 `ui.InputEvent` 变成 `Msg`（`None` 压力、无侧键），并把 `pen.blood` 的无损笔事件队列逐条翻成同样的 `Msg` 流（每样本自带压力与侧键标志）；`overlay.blood` 描述 `OverlayHud` 窗口、运行期切换点击穿透并注册全局热键；`win/overlay_win.c` 是它的 FFI 垫片（对现有 HWND 增删 `WS_EX_LAYERED | WS_EX_TRANSPARENT`）；`shortcut.blood` 在书写模式把快捷键注册成系统热键、穿透时释放；`view.blood` 投影 `App`（每页一个全屏 canvas + 固定输入层）并绑定快捷键/HUD。`pen.blood` + `win/pen_win.c` 是 Win32 笔输入垫片：子类化覆盖层窗口、把笔 `WM_POINTER`（含 `GetPointerPenInfoHistory` 合并历史与侧键）按样本写入 512 项无损事件队列（逻辑坐标、QPC 时间戳、原始压力、侧键标志），通过 `ui_win_post_wake` 唤醒主循环；落在 HUD 胶囊内的笔接触/悬停仍转发为鼠标消息给 `ui`。`icon.blood` + `win/icon_win.c` 把 exe 内嵌图标资源挂到覆盖层窗口；`tray.blood` + `win/tray_win.c` 管理系统托盘图标、启动/退出提示、左键切换与右键菜单，并用命令队列 + `ui_win_post_wake` 把托盘操作交回主循环；`page.blood` + `win/page_win.c` 读取前台窗口/标题并哈希成页面 key；`shortcut.blood` + `win/shortcut_win.c` 在覆盖层窗口上注册/注销书写模式快捷键热键；`timing.blood` + `win/timing_win.c` 记录全局模式热键到首个接触的延迟，向 `%LOCALAPPDATA%\ScreenInk\input-timing.log` 追加 UTF-16LE 记录。适配层不写领域规则。
-- **状态层**：`app.blood` 定义 `Win`、`Msg`、`App`，以及唯一的状态迁移函数 `App.handle`。它是纯函数（除写入传入的 `App` 外无副作用），因此快捷键/HUD/指针事件的语义都能在 `app_tests.blood` 里固定下来。
+- **状态层**：`core/app.blood` 定义 `Win`、`Msg`、`App`，以及唯一的状态迁移函数 `App.handle`。它是纯函数（除写入传入的 `App` 外无副作用），因此快捷键/HUD/指针事件的语义都能在 `core/app_tests.blood` 里固定下来。
 - **组合根**：`main.blood` 是唯一接触 `ui.app.Runner` 的地方，负责主线程序列、模式就地切换（点击穿透样式/书写快捷键/托盘状态）、首次热键与垫片/托盘挂接、托盘命令消费和绘制/消息分发。
 
-文件都使用 `namespace screenink`。Blood 允许同包同命名空间的兄弟文件用短名互相调用（包括 `priv` 自由函数），因此不引入子包；当某个模块膨胀到 3 个以上同前缀文件或需要独立复用时再考虑折叠目录或拆包。
+工作区包含根包 `screenink` 和 `core/` 下的 `inkcore`。根包依赖 `inkcore`，负责 UI、Win32 FFI 和组合。核心包只依赖标准库，包含状态迁移、笔迹、纸张、视口、压力解码、RGB 与计时逻辑。Blood 可独立复用核心测试结果；原生链接输入无法证明时，根包测试仍会重跑。
 
 ## 状态模型
 
-### InkDoc（`ink.blood`）
+### InkDoc（`core/ink.blood`）
 
 - `strokes: Vec<Stroke>`：已提交和正在绘制的笔迹；每笔含调色板 id（`u8`）和点序列 `Vec<Ink>`，每个点记录世界坐标 `x`、`y` 与 `w`（逻辑像素下的笔宽）；屏幕位置 = 世界坐标 + `(pan_x, pan_y)`。
 - `tool`、`ink`、`size`：当前工具、颜色与笔宽档位（`PenSize { Thin, Medium, Thick }`，默认 `.Thin`）。`select_color`、`set_size` 都会把工具切回画笔（OneNote 式“选中的笔”语义）；三者都是全局笔刷，不随页面保存。
@@ -60,7 +60,7 @@
   - `erase_at` 删除任何含“距指针不超过 `ERASER_RADIUS` 的已记录点”的笔迹，按整笔删除，不分裂线段；每擦掉一批记录一步 `.Erase`（带原下标，撤销时按原顺序插回）。
   - 分页：`plan_pages` 按笔画顺序生成连续区间 `InkPage { start, end, stride }`，每页最多 120 段，整帧最多 1984 段，笔画不跨页。
 
-### App（`app.blood`）
+### App（`core/app.blood`）
 
 - `doc: InkDoc`：当前页面的墨迹文档（OneNote 式页面绑定：只保存/显示当前页面，含该页的平移偏移）。`Msg.Down/Move` 携带 `pen: PenMods { eraser, pan }`：`App.handle` 先同步 `set_pen_eraser(pen.eraser)`，若 `pen.pan` 则走 `pan_begin/pan_to`，否则按当前有效工具走落笔/擦除；`Up` 结束两种手势。
 - `interactive: bool`：期望模式。`true` = 书写（覆盖层捕获输入，显示 HUD）；`false` = 穿透（运行期在现有 HWND 上加 `WS_EX_LAYERED | WS_EX_TRANSPARENT`）。
@@ -101,7 +101,7 @@ HUD 按钮（鼠标或笔点按转发）───────────┤    
 
 ## 草稿纸分块渲染
 
-`viewport.blood` 按世界坐标把连续线段范围登记到 256 逻辑像素的稀疏网格，保留笔画顺序，覆盖笔宽和抗锯齿边界。视口只查询相交格。橡皮空扫可通过网格排除，命中后仍遍历文档；删除、页面恢复、撤销和重做会重建索引并递增 epoch，清空直接丢弃索引。屏幕批注也维护索引用于擦除。
+`core/viewport.blood` 按世界坐标把连续线段范围登记到 256 逻辑像素的稀疏网格，保留笔画顺序，覆盖笔宽和抗锯齿边界。视口只查询相交格。橡皮空扫可通过网格排除，命中后仍遍历文档；删除、页面恢复、撤销和重做会重建索引并递增 epoch，清空直接丢弃索引。屏幕批注也维护索引用于擦除。
 
 `tiles.blood` 在 Draw 阶段通过 `TileWin` 查询 `win/ink_tiles.c`，缓存键包含宿主、分辨率、epoch、格编号和修订号。每块保留已确定曲线的像素及控制点状态，最后一点和端帽画入临时缓冲。曲线用相邻中点连接，急转折保留折点，宽度沿线段插值。上传使用 Blood Win32 的 `blood_ui_image`，每次上传会同步 GPU。图块左上边界变化时重新裁切上传，右下由纸面裁剪。CPU 像素缓存目标 24 MiB，当帧可见块不淘汰；最多 192 个纹理槽，随宿主销毁。上传失败或容量不足时恢复 Canvas。`scripts/build.ps1 -Task pen` 包含增量与整笔像素一致性、裁切及淘汰回归。
 
@@ -180,9 +180,9 @@ HUD 按钮（鼠标或笔点按转发）───────────┤    
 
 当前垫片已处理主笔尖压感/历史回放、第一侧键临时橡皮与第二侧键平移；笔尾橡皮（倒置笔尖）、倾斜/旋转（`POINTER_PEN_INFO` 的 `penMask` 相应位）、可配置压力曲线与灵敏度、真实数位板侧键上报适配还没做。扩展时：
 
-- 新指针语义（例如笔尾擦除）先在 `win/pen_win.c` 里识别并合成对应鼠标消息；笔尾橡皮可复用 `eraser` 标志或增加新的 `PEN_EVENT_*` 位，再由 `input.blood`/`Msg` 决定语义；领域规则仍留在 `ink.blood`（例如 `erase_at`）。
+- 新指针语义（例如笔尾擦除）先在 `win/pen_win.c` 里识别并合成对应鼠标消息；笔尾橡皮可复用 `eraser` 标志或增加新的 `PEN_EVENT_*` 位，再由 `input.blood`/`Msg` 决定语义；领域规则仍留在 `core/ink.blood`（例如 `erase_at`）。
 - 侧键映射见 `win/pen_win.c` 的 `eraser_now`、`pan_down` 和 `g_pending`。
-- 压力到笔宽的曲线在 `ink.blood` 的 `pressure_curve` / `smooth_pressure` / `width_for_pressure`；若要做可配置曲线，常量放 `config.blood` 并补 `ink_tests.blood`。
+- 压力到笔宽的曲线在 `core/ink.blood` 的 `pressure_curve` / `smooth_pressure` / `width_for_pressure`；若要做可配置曲线，常量放 `config.blood` 并补 `core/ink_tests.blood`。
 - 触屏/手写笔的精准触摸（`PT_PEN` 以外的笔类）或 `WM_POINTER` 捕获（`SetPointerCapture`）目前未使用；若将来窗口被重新创建（例如做多显示器），需要重新 `attach_pen`，并处理 `WM_NCDESTROY`。
 
 ### 模式切换（已实现，后续可替换为 `ui` 原生接口）
@@ -192,7 +192,7 @@ HUD 按钮（鼠标或笔点按转发）───────────┤    
 ### 新增工具或快捷键
 
 - 新工具：`Tool` 加变体 → `Msg`/`handle` 分支 → `InkDoc` 操作与单测 → `render`（如需新笔型）→ `view.bind_keys`/HUD → README 快捷键表。
-- 新快捷键：在 `config.blood` 加 `HOTKEY_*` 与 `VK_*`；全局组合在 `overlay.register_hotkeys` 注册，书写模式快捷键在 `shortcut.register_drawing_shortcuts` 注册（同步新增掩码位并更新 `SHORTCUT_MASK_ALL`），并都在 `view.bind_keys` 用 `KeyIn.Hotkey { id }` + 空 `Mods` 绑定（`OverlayHud` 收不到 `KeyIn.Char`）。纯逻辑部分用 `app_tests.blood` 固定。
+- 新快捷键：在 `config.blood` 加 `HOTKEY_*` 与 `VK_*`；全局组合在 `overlay.register_hotkeys` 注册，书写模式快捷键在 `shortcut.register_drawing_shortcuts` 注册（同步新增掩码位并更新 `SHORTCUT_MASK_ALL`），并都在 `view.bind_keys` 用 `KeyIn.Hotkey { id }` + 空 `Mods` 绑定（`OverlayHud` 收不到 `KeyIn.Char`）。纯逻辑部分用 `core/app_tests.blood` 固定。
 
 ## 决策记录
 

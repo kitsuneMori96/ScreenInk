@@ -8,7 +8,7 @@ namespace screenink
 /// screen coordinates. `plan_pages` guarantees the page fits `PAGE_SEGMENT_BUDGET` ink
 /// segments; each segment is drawn twice (outline + ink), so the canvas receives at most
 /// `2 * PAGE_SEGMENT_BUDGET` strokes (below the hard limit of 256).
-pub fn paint_page(d: InkDoc, page: InkPage, mut c: ui.canvas.Ctx) {
+pub fn paint_page(d: inkcore.InkDoc, page: inkcore.InkPage, mut c: ui.canvas.Ctx) {
     let px = d.pan_x()
     let py = d.pan_y()
     let i = page.start
@@ -24,7 +24,7 @@ pub fn paint_page(d: InkDoc, page: InkPage, mut c: ui.canvas.Ctx) {
 /// Each stroke is painted in two passes (all outlines of the stroke, then all colored segments)
 /// so the dark halo sits under the whole stroke without outline caps blobbing over the previous
 /// segment's ink. A single-point stroke is a tap dot.
-priv fn paint_stroke(st: Stroke, stride: u64, px: f32, py: f32, mut c: ui.canvas.Ctx) {
+priv fn paint_stroke(st: inkcore.Stroke, stride: u64, px: f32, py: f32, mut c: ui.canvas.Ctx) {
     let n = st.pts.len()
     if n == 0u64 {
         return
@@ -36,8 +36,8 @@ priv fn paint_stroke(st: Stroke, stride: u64, px: f32, py: f32, mut c: ui.canvas
         let x = p.x + px
         let y = p.y + py
         // A near-zero segment with round caps renders as a filled dot.
-        let a = Ink { x, y, w: p.w }
-        let q = Ink { x: x + 0.02, y, w: p.w }
+        let a = inkcore.Ink { x, y, w: p.w }
+        let q = inkcore.Ink { x: x + 0.02, y, w: p.w }
         paint_segment(mut c, a, q, col, outline, false)
         paint_segment(mut c, a, q, col, outline, true)
         return
@@ -105,20 +105,20 @@ priv fn paint_curve(
     if color_pass {
         c.quad_bezier(p0, ctrl, p1, ui.canvas.StrokeStyle { width: w, ink: col, caps: ui.CAP_ROUND })
     } else {
-        c.quad_bezier(p0, ctrl, p1, ui.canvas.StrokeStyle { width: w + STROKE_OUTLINE_PAD * 2.0, ink: outline, caps: ui.CAP_ROUND })
+        c.quad_bezier(p0, ctrl, p1, ui.canvas.StrokeStyle { width: w + inkcore.STROKE_OUTLINE_PAD * 2.0, ink: outline, caps: ui.CAP_ROUND })
     }
 }
 
 /// Draws one straight segment (used for a single-point tap dot): the dark outline when
 /// `color_pass` is false, the colored ink when true. Width is the mean of the two endpoints;
 /// both layers use round caps/joins.
-priv fn paint_segment(mut c: ui.canvas.Ctx, a: Ink, b: Ink, col: ui.Color, outline: ui.Color, color_pass: bool) {
+priv fn paint_segment(mut c: ui.canvas.Ctx, a: inkcore.Ink, b: inkcore.Ink, col: ui.Color, outline: ui.Color, color_pass: bool) {
     let w = (a.w + b.w) * 0.5
     let p0 = ui.canvas.Pt.new(a.x, a.y)
     let p1 = ui.canvas.Pt.new(b.x, b.y)
     if color_pass {
         c.line(p0, p1, ui.canvas.StrokeStyle { width: w, ink: col, caps: ui.CAP_ROUND })
     } else {
-        c.line(p0, p1, ui.canvas.StrokeStyle { width: w + STROKE_OUTLINE_PAD * 2.0, ink: outline, caps: ui.CAP_ROUND })
+        c.line(p0, p1, ui.canvas.StrokeStyle { width: w + inkcore.STROKE_OUTLINE_PAD * 2.0, ink: outline, caps: ui.CAP_ROUND })
     }
 }

@@ -1,6 +1,6 @@
 /// The compiler version this checkout is verified against. Blood 0.0.25 accepts the `toolchain`
 /// pin only on the root manifest (`workspace.blood`), not on a member `package.blood`.
 Workspace {
-    members: ["."]
+    members: [".", "core"]
     toolchain: "0.0.25"
 }

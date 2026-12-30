@@ -2,8 +2,7 @@ namespace screenink
 
 // Platform adapter: Win32 pen input via the `win/pen_win.c` shim. The shim translates pen
 // pointer input into a structured, lossless event queue (and forwards HUD contacts as mouse
-// messages to `ui`); this file owns the FFI boundary, normalizes raw Win32 pressure
-// (0..1024) and decodes side-button flags for the domain layer.
+// messages to `ui`); pressure and side buttons are decoded in `core/pen.blood`.
 
 extern service PenWin {
     fn cursor(enabled: i32, grab: i32, eraser: i32, pan: i32, x: f32, y: f32, w: f32, h: f32, grip: f32, edge: f32, radius: f32) = "screenink_pen_cursor"
@@ -20,34 +19,11 @@ extern service PenWin {
     fn queue_consume(n: u32) = "screenink_pen_queue_consume"
 }
 
-/// Event flag bit set while the pen's eraser side button is held.
-pub const PEN_EVENT_ERASER: i32 = 1i32
-/// Event flag bit set while the pen's pan side button is held.
-pub const PEN_EVENT_PAN: i32 = 2i32
-
 /// Queued pen event kinds (keep in sync with `PEN_KIND_*` in `win/pen_win.c`).
 pub const PEN_KIND_DOWN: i32 = 1i32
 pub const PEN_KIND_MOVE: i32 = 2i32
 pub const PEN_KIND_TOGGLE: i32 = 4i32
 pub const PEN_KIND_UP: i32 = 3i32
-
-/// Converts the raw shim result into normalized pressure `0.0..=1.0`. Negative values mean
-/// "no pressure pen for this sample" (mouse input, hover, or a digitizer without pressure).
-pub fn normalize_pressure(raw: i32) -> Option<f32> {
-    if raw < 0i32 {
-        return .None
-    }
-    let clamped = if raw > PEN_PRESSURE_RAW_MAX { PEN_PRESSURE_RAW_MAX } else { raw }
-    .Some(clamped.to_f32() / PEN_PRESSURE_RAW_MAX.to_f32())
-}
-
-/// Decodes the shim's event flag bitmask into side-button state.
-pub fn decode_pen_mods(raw: i32) -> PenMods {
-    PenMods {
-        eraser: (raw & PEN_EVENT_ERASER) != 0i32,
-        pan: (raw & PEN_EVENT_PAN) != 0i32,
-    }
-}
 
 /// Installs the pen subclass on the overlay window that belongs to `host` (the opaque token from
 /// `Runner.window_handle`). Failure is non-fatal: mouse drawing stays active when pen input is

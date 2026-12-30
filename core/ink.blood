@@ -1,4 +1,4 @@
-namespace screenink
+namespace inkcore
 
 // Ink domain model and pure document operations. Nothing here touches the window host, input
 // events or the canvas — that keeps every rule below unit-testable without a display.
