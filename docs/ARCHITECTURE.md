@@ -85,6 +85,8 @@ HUD 按钮（鼠标或笔点按转发）───────────┤    
 
 ## 主循环与模式切换
 
+草稿纸的 `Alt+X` 独立于其他全局热键：Windows 前台窗口事件在覆盖层线程触发重新注册，前台进程是 `OneCommander.exe` 时注销。启动时同步一次；该键不参与周期重试。处理已排队的热键消息时再次检查前台，避免切入 OneCommander 后误切换草稿纸。
+
 `main.blood` 使用 `ui.app.Runner` 手动驱动多轮循环（`ui.app.run` 的简化签名无法表达自定义 `WindowSpec` 与运行期模式切换）：
 
 1. 每轮声明 `OverlayHud` 窗口并 `reconcile_windows()`。处理完托盘、注册与笔事件后，`App.needs_page_watch()` 在书写中或任一页有笔迹时启用 120ms 页面轮询。空白穿透仅在全局热键缺位时保留 1s 重试唤醒，复用 `PageTick` 但跳过前台查询；进入书写时主动同步页面。撤销记录本身无需轮询。

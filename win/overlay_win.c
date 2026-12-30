@@ -16,10 +16,75 @@
 #endif
 #include <windows.h>
 #include <stdint.h>
+#include <wchar.h>
 
 // Defined by the `ui` package's Win32 shell (`win/shell_win.c`): resolves the shell's opaque
 // host token to the native HWND (same contract as `win/pen_win.c`).
 extern void *ui_win_hwnd_for_host(uint64_t host);
+
+// This out-of-context hook runs on the UI thread that owns the overlay HWND.
+static HWINEVENTHOOK paper_hook;
+static HWND paper_hwnd;
+static UINT paper_id;
+static UINT paper_vk;
+static BOOL paper_registered;
+
+static BOOL onecommander_foreground(void) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    if (!pid) return FALSE;
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return FALSE;
+    WCHAR path[32768];
+    DWORD length = ARRAYSIZE(path);
+    BOOL found = QueryFullProcessImageNameW(process, 0, path, &length);
+    CloseHandle(process);
+    if (!found) return FALSE;
+    const WCHAR *name = wcsrchr(path, L'\\');
+    return CompareStringOrdinal(name ? name + 1 : path, -1, L"OneCommander.exe", -1, TRUE) == CSTR_EQUAL;
+}
+
+static void sync_paper_hotkey(void) {
+    if (onecommander_foreground()) {
+        if (paper_registered && UnregisterHotKey(paper_hwnd, paper_id)) {
+            paper_registered = FALSE;
+        }
+    } else if (!paper_registered) {
+        paper_registered = RegisterHotKey(paper_hwnd, paper_id, MOD_ALT | MOD_NOREPEAT, paper_vk);
+    }
+}
+
+static void CALLBACK paper_foreground_changed(HWINEVENTHOOK hook, DWORD event, HWND hwnd,
+    LONG object, LONG child, DWORD thread, DWORD time) {
+    (void)event; (void)hwnd; (void)object; (void)child; (void)thread; (void)time;
+    if (hook == paper_hook && paper_hwnd) sync_paper_hotkey();
+}
+
+void screenink_overlay_stop_paper_hotkey(void) {
+    if (paper_hook) UnhookWinEvent(paper_hook);
+    paper_hook = NULL;
+    if (paper_registered) UnregisterHotKey(paper_hwnd, paper_id);
+    paper_registered = FALSE;
+    paper_hwnd = NULL;
+}
+
+int32_t screenink_overlay_start_paper_hotkey(uint64_t host, uint32_t id, uint32_t vk) {
+    screenink_overlay_stop_paper_hotkey();
+    paper_hwnd = (HWND)ui_win_hwnd_for_host(host);
+    if (!paper_hwnd) return 0;
+    paper_id = id;
+    paper_vk = vk;
+    paper_hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
+        NULL, paper_foreground_changed, 0, 0, WINEVENT_OUTOFCONTEXT);
+    if (!paper_hook) return 0;
+    sync_paper_hotkey();
+    return 1;
+}
+
+int32_t screenink_overlay_paper_allowed(void) {
+    // A WM_HOTKEY queued just before a focus change must not toggle the paper in OneCommander.
+    return !onecommander_foreground();
+}
 
 static HANDLE instance;
 int32_t screenink_overlay_claim(void) {

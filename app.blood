@@ -54,6 +54,7 @@ pub enum Msg {
     ToggleModeHotkey { id: u32 }
     ToggleGrab
     TogglePaper
+    TogglePaperHotkey
     TogglePanel { panel: HudPanel }
     Clear
     Undo
@@ -148,6 +149,7 @@ pub fn App.handle(mut a: App, move msg: Msg) {
                 a.panel = if a.panel == panel { .Closed } else { panel }
             }
         }
+        .TogglePaperHotkey => {} // The runner resolves this against the current foreground window.
         .TogglePaper => {
             a.motion = Motion {}
             a.panel = .Closed

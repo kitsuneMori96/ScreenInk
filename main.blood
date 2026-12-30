@@ -61,6 +61,7 @@ pub fn main() -> u8 {
         defer { if !clean { r.abort_turn() } }
         // Release hotkeys before showing the exit OSD and closing the renderer.
         defer {
+            OverlayWin.stop_paper_hotkey()
             if app.hot_handle != 0u64 {
                 clear_drawing_shortcuts()
                 unregister_hotkeys(app.hot_handle)
@@ -82,6 +83,8 @@ pub fn main() -> u8 {
             if new_host {
                 TrayWin.handoff(h)
                 hot_mask = register_hotkeys(h, HOTKEY_MASK_NONE)
+                // If Windows rejects the foreground hook, keep the HUD paper button available.
+                let _ = OverlayWin.start_paper_hotkey(h, HOTKEY_PAPER, VK_X.to_u32())
                 app.hot_handle = h
             }
             // Drain tray commands before applying mode changes so a tray click/menu toggle (or a
@@ -253,6 +256,12 @@ pub fn main() -> u8 {
                             let id = if watch_page { current_page_id(app.hot_handle) } else { 0u64 }
                             if id != 0u64 {
                                 app.handle(.Context { id })
+                            }
+                        } else if msg is .TogglePaperHotkey {
+                            if OverlayWin.paper_allowed() != 0i32 {
+                                app.handle(.TogglePaper)
+                                if !app.interactive { timing.cancel() }
+                                sync_pen_hud_hit(screen.w, app.interactive, app.panel)
                             }
                         } else {
                             let previous_panel = app.panel

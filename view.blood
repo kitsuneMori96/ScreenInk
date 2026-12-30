@@ -242,7 +242,7 @@ pub fn draw(app: App, screen: ui.app.Size, tiles: Option<Vec<PaperImage>>, mut v
 /// combos and `shortcut.blood` for the drawing-mode ones). Hotkey mods are matched as empty
 /// because `WM_HOTKEY` carries only the id.
 priv fn bind_keys(mut v: ui.View<Msg>) {
-    v.key(ui.KeyIn.Hotkey { id: HOTKEY_PAPER }, ui.Mods {}, Msg.TogglePaper)
+    v.key(ui.KeyIn.Hotkey { id: HOTKEY_PAPER }, ui.Mods {}, Msg.TogglePaperHotkey)
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_TOGGLE }, ui.Mods {}, Msg.ToggleModeHotkey { id: HOTKEY_TOGGLE })
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_TOGGLE_ALT }, ui.Mods {}, Msg.ToggleModeHotkey { id: HOTKEY_TOGGLE_ALT })
     v.key(ui.KeyIn.Hotkey { id: HOTKEY_ERASER }, ui.Mods {}, Msg.Eraser)
