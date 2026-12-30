@@ -37,7 +37,7 @@
 - **状态层**：`core/app.blood` 定义 `Win`、`Msg`、`App`，以及唯一的状态迁移函数 `App.handle`。它是纯函数（除写入传入的 `App` 外无副作用），因此快捷键/HUD/指针事件的语义都能在 `core/app_tests.blood` 里固定下来。
 - **组合根**：`main.blood` 是唯一接触 `ui.app.Runner` 的地方，负责主线程序列、模式就地切换（点击穿透样式/书写快捷键/托盘状态）、首次热键与垫片/托盘挂接、托盘命令消费和绘制/消息分发。
 
-工作区包含根包 `screenink` 和 `core/` 下的 `inkcore`。根包依赖 `inkcore`，负责 UI、Win32 FFI 和组合。核心包只依赖标准库，包含状态迁移、笔迹、纸张、视口、压力解码、RGB 与计时逻辑。Blood 可独立复用核心测试结果；原生链接输入无法证明时，根包测试仍会重跑。
+工作区包含根包 `screenink` 和 `core/` 下的 `inkcore`。根包依赖 `inkcore`，负责 UI、Win32 FFI 和组合。核心包只依赖标准库，包含状态迁移、笔迹、纸张、视口、压力解码、HUD 几何、RGB 与计时逻辑，并承载全部 78 项测试；根包不放测试，因此原生 FFI 链接不会阻止 Blood 复用测试结果。
 
 ## 状态模型
 
@@ -121,7 +121,7 @@ HUD 按钮（鼠标或笔点按转发）───────────┤    
 - `Paper` 持有独立的会话级 `InkDoc` 和视口，按落笔位置锁定手势，纸内使用局部坐标及 `clip_children`。仅在回退时两层平分扣除网格预留后的帧预算。`Alt+X` 切换纸张。四边和四角在落笔时确定拖动方向，对边固定。草稿只同步手选工具，临时橡皮按输入更新。`A` 同时清空当前页和草稿，两个历史栈顶的清空编号相同时联动撤销和重做。
 - `hud-row` 右对齐。`App.panel` 在 Closed、Brush 和 Actions 间切换；画笔、草稿纸和更多入口位置固定，附加按钮向左展开。落笔或切换模式收起，继续处理该次输入。
 - `panel_range` 选择当前显示的槽位区间，`hud_bounds` 叠加入口、间隔、内边距和命中余量；模式与面板变化时同步给笔输入垫片。
-- HUD 槽位建模：`HUD_SLOT_COUNT = 19`（0 画笔、1 橡皮、2 分隔、3–5 细/中/粗、6 分隔、7–12 六色、13 分隔、14 撤销、15 重做、16 清空、17 分隔、18 回穿透），每槽有固定宽度 `hud_slot_width`、稳定声明 key `hud_slot_key`（与 `hud` 里的按钮 key 一一对应）和提示/无障碍文案 `hud_slot_label`（`Pen [B]`、`Eraser [E / Ctrl+Alt+E]`、`Red [1]`、`Undo [Ctrl+Z]`、`Pass-through [Alt+Z]` 等）；`hud_slot_center_x` 镜像胶囊行布局算出槽位中心 x（供 tooltip 对齐），`view_tests.blood` 固定中心与边缘夹紧几何。
+- HUD 槽位建模：`HUD_SLOT_COUNT = 19`（0 画笔、1 橡皮、2 分隔、3–5 细/中/粗、6 分隔、7–12 六色、13 分隔、14 撤销、15 重做、16 清空、17 分隔、18 回穿透），每槽有固定宽度 `hud_slot_width`、稳定声明 key `hud_slot_key`（与 `hud` 里的按钮 key 一一对应）和提示/无障碍文案 `hud_slot_label`（`Pen [B]`、`Eraser [E / Ctrl+Alt+E]`、`Red [1]`、`Undo [Ctrl+Z]`、`Pass-through [Alt+Z]` 等）；`hud_slot_center_x` 镜像胶囊行布局算出槽位中心 x（供 tooltip 对齐），`core/hud_tests.blood` 固定中心与边缘夹紧几何。
 - `hud_slot_center_x` 从当前面板首个槽位开始累加宽度，`hud_tip_x` 将悬停快捷键提示限制在主屏内。
 - 控件由 `hud_button` 统一生成：外层是带 `Style` 的固定尺寸 `col(key, box, ...)`，内部放 `canvas_static("paint", ...)` 自绘图标，`on_click(Msg)` 与 `describe(flags, label)` 挂在外层 col 上。原因：`ui` 0.0.25 不给 `Spacer` 节点（`canvas_static_styled` 用的就是它）绘制 `Style.bg`/`hover_bg`/`pressed_bg`，只有容器节点才画按钮表面，所以悬停/按下/选中底色必须由外层 col 承载；也不能把 `canvas_static_styled` 直接当按钮。图标/色点/圆点用 `ui.canvas.Ctx` 自绘：`hud_dot` 用近零长度圆头线段画圆点，`hud_ring` 用 `arc` 画选中圈，撤销/重做画圆弧 + 箭头。
 - 样式：`regular_style`（透明底、`hud_hover`/`hud_pressed`）、`selected_style`（`hud_accent_tint*`）、`divider_style`（`hud_divider()`）。工具（画笔/橡皮）与笔宽档位选中时图标/圆点为珊瑚红 `hud_accent()`；颜色圆点选中时外加珊瑚红圈，白色圆点额外加浅色细描边防与石墨底融在一起；撤销/重做/清空在无内容时用 `hud_icon_muted()` 置灰。全部尺寸与颜色在 `config.blood`（`HUD_*`、`HUD_TIP_*`）与 `palette.blood`（`hud_*`、`hud_tip_*`）集中定义。

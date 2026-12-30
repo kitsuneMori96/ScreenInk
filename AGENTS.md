@@ -6,9 +6,9 @@ Start here: `README.md`（功能/操作/限制）、`CONTRIBUTING.md`（约定/�
 
 ## 命令
 
-- 纯逻辑快速验证：`pwsh -NoProfile -File scripts/build.ps1 -Task core`；涵盖两个包的内循环：`pwsh -NoProfile -File scripts/build.ps1 -Task test`
+- 内循环：`pwsh -NoProfile -File scripts/build.ps1 -Task test`（全部 78 项测试在 `inkcore`，热缓存约 0.3 秒）
 - 收尾（提交前必须全绿）：`pwsh -NoProfile -File scripts/build.ps1`（check + test + lint + build）
-- 单步：`-Task check | test | core | lint | build | run`；`-Dev` 为 `-O0` 且保留 `dbg`
+- 单步：`-Task check | test | lint | build | run`；`-Dev` 为 `-O0` 且保留 `dbg`
 - 不要直接裸跑 `blood build`/`blood test` 除非已导入 MSVC 环境；脚本自动发现 Blood、Clang 和 x64 工具链，非标准布局回退到 `vcvars64.bat`
 
 ## 模块地图（根包 `screenink`，纯逻辑包 `core/` 使用 `inkcore`）
@@ -27,14 +27,14 @@ Start here: `README.md`（功能/操作/限制）、`CONTRIBUTING.md`（约定/�
 - `win/pen_win.c`：覆盖层窗口子类化垫片；`WM_POINTER` 笔输入（含 `GetPointerPenInfoHistory` 历史回放）按样本写入 512 项无损队列（逻辑坐标、QPC 时间戳、原始压力、侧键标志）并 `ui_win_post_wake` 唤醒主循环；HUD 矩形内接触/悬停转发为鼠标消息；零压力接触状态机（缓冲 64 点：压力上升回放落笔，80ms + 6px 转平移，短按忽略）；第一侧键临时橡皮 / `THIRDBUTTON` 平移；吞掉 `PT_TOUCH` 与接触/手势期无按键鼠标移动；依赖 `ui` 的 C 符号 `ui_win_hwnd_for_host`/`blood_ui_now_ns`/`blood_ui_ui_scale`/`ui_win_post_wake`，由 `package.blood` 根包 `ffi` 编译并链接 `user32`
 - `tray.blood`：系统托盘 FFI 封装（`extern service TrayWin`：`attach/detach/set_state/poll_event`）与 `TRAY_EVENT_TOGGLE/QUIT` 常量
 - `win/tray_win.c`：托盘垫片；隐藏顶层窗口 `ScreenInkTrayWindowClass` + `Shell_NotifyIconW`（ID 101 图标、悬停多行完整快捷键模式 tooltip、独立控制线程与 win/osd_win.h 自绘状态提示、左键切换、右键 `TPM_RETURNCMD` 菜单与「快捷键说明」灰显子菜单、`TaskbarCreated` 重加图标、命令队列 + `ui_win_post_wake`）；退出时先删图标，OSD 与宿主清理并行；依赖 `ui` 的 C 符号 `ui_win_post_wake`，由 `package.blood` 根包 `ffi` 编译并链接 `user32`/`shell32`
-- `config.blood`：平台常量；`core/config.blood` 保存领域参数（笔宽三档、描边、压感死区/gamma/平滑、最小采样间距、HUD 命中边距、撤销上限、分页预算、热键 id/VK、`FOREGROUND_CHANGED`、HUD 尺寸与 `HUD_TIP_*` tooltip 尺寸）；`palette.blood`：`INK_*`、`ink_color`、描边与 HUD 配色（含 `hud_tip_bg/border/text`）
-- `core/ink_tests.blood` / `palette_tests.blood` / `core/app_tests.blood` / `core/pen_tests.blood` / `view_tests.blood`：纯逻辑单测（同包内各文件容差辅助函数不能重名：`approx`/`approx_app`/`approx_pen`/`approx_view`）
+- `config.blood`：根包平台常量；`core/config.blood` 保存领域与 HUD 几何参数（笔宽、描边、压感、采样、撤销、分页、热键 id/VK、`FOREGROUND_CHANGED`、`HUD_*` 尺寸、`OVERLAY_BOTTOM_GAP`、`HUD_RIGHT`）；`core/hud.blood`：`HudPanel` 槽位表、`hud_bounds`/`hud_slot_width`/`hud_slot_center_x`/`hud_tip_x/y` 与 `overlay_size` 纯几何；`palette.blood`：`ink_color` 和 HUD `ui.Color` 包装，`core/palette.blood` 提供 `INK_*` 与 `ink_rgb`
+- `core/*_tests.blood`：全部 78 项纯逻辑单测（ink/app/pen/timing/paper/viewport/palette/hud；同包内容差辅助函数不能重名：`approx`/`approx_app`/`approx_pen`/`approx_view`/`approx_hud`）。根包不放测试，避免原生 FFI 链接阻断 Blood 的结果缓存
 
 ## 改动规则
 
 - 新行为先加到正确的层：领域规则进 `core/ink.blood`，新 `Msg` + `App.handle` 分支进 `core/app.blood`，平台细节进 `overlay.blood`/`input.blood`/`main.blood`。不要让 `core/ink.blood` 依赖 UI/窗口宿主。
 - 新 `Msg`、领域操作必须补 `*_tests.blood` 测试；修 bug 先写复现测试。测试不打开窗口。
-- 常量进 `config.blood`，颜色进 `palette.blood`，不散落魔法数字。
+- 常量按归属进 `core/config.blood`（领域/HUD 几何）或 `config.blood`（根包平台），颜色 id/RGB 进 `core/palette.blood`，`ui.Color` 包装留 `palette.blood`，不散落魔法数字。
 - 跨文件需要才标 `pub`，其余 `priv`；私有方法只在本文件用。
 - 失败要显式处理（`?`、`try/catch`、`??`）；只有已记录为可忽略的（如热键注册返回 0）才允许 `let _ =`，并写注释。
 - 用户可见变化更新 `README.md`；设计变化更新 `docs/ARCHITECTURE.md`；完成事项记入 `CHANGELOG.md` 的 `Unreleased` 并更新 `docs/ROADMAP.md`。

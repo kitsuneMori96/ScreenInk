@@ -4,7 +4,8 @@
 
 ## [Unreleased]
 
-- 把纯逻辑拆到 `inkcore`，新增 `-Task core`；完整测试保留两个包，lint 同时检查根目录和 `core/`。
+- 把纯逻辑、HUD 几何、调色板 RGB 与全部 78 项测试集中到 `inkcore`；根包测试不再阻断 Blood 结果缓存，lint 同时检查根目录和 `core/`。
+- 图标嵌入辅助类型按源码哈希缓存到系统临时目录，避免每次构建重新执行 Roslyn 编译。
 
 - 构建脚本直接发现标准 x64 MSVC 和单版本 Windows SDK，单列初始化耗时，保留 `vcvars64.bat` 回退及全部检查。
 

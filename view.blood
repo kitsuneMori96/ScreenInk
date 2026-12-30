@@ -3,65 +3,6 @@ namespace screenink
 // View layer: projection of `App` into the retained UI tree. No application state is mutated
 // here; input handlers only translate events into `Msg` (which may read pen pressure).
 
-/// Expanded controls precede the two fixed launchers. Layout, hover and pen use the same slots.
-priv fn panel_range(panel: inkcore.HudPanel) -> (u64, u64) {
-    match panel {
-        .Brush => (0u64, HUD_SLOT_UNDO),
-        .Actions => (HUD_SLOT_UNDO, HUD_SLOT_COUNT),
-        .Closed => (0u64, 0u64)
-    }
-}
-
-pub fn hud_bounds(width: f32, panel: inkcore.HudPanel) -> (f32, f32, f32, f32) {
-    let (i, end) = panel_range(panel)
-    let capsule_w = HUD_PAD_X * 2.0 + HUD_BRUSH_W + (HUD_GAP + HUD_BTN_W) * 2.0
-    while i < end {
-        capsule_w += hud_slot_width(i) + HUD_GAP
-        i += 1u64
-    }
-    let capsule_h = HUD_BTN_H + HUD_PAD_Y * 2.0
-    let x0 = width - inkcore.HUD_RIGHT - capsule_w - HUD_HIT_MARGIN
-    let x1 = x0 + capsule_w + HUD_HIT_MARGIN * 2.0
-    let y0 = HUD_TOP - HUD_HIT_MARGIN
-    let y1 = HUD_TOP + capsule_h + HUD_HIT_MARGIN
-    (x0, y0, x1, y1)
-}
-
-/// Child slots of the HUD capsule row in declaration order (buttons, separators and swatches):
-/// 19 children separated by 18 `HUD_GAP`s inside `HUD_PAD_X` padding. Keep in sync with `hud`.
-pub const HUD_SLOT_COUNT: u64 = 19u64;
-
-priv const HUD_SLOT_PEN: u64 = 0u64;
-priv const HUD_SLOT_ERASER: u64 = 1u64;
-priv const HUD_SLOT_DIV_TOOLS: u64 = 2u64;
-priv const HUD_SLOT_THIN: u64 = 3u64;
-priv const HUD_SLOT_MEDIUM: u64 = 4u64;
-priv const HUD_SLOT_THICK: u64 = 5u64;
-priv const HUD_SLOT_DIV_SIZE: u64 = 6u64;
-priv const HUD_SLOT_RED: u64 = 7u64;
-priv const HUD_SLOT_DIV_COLOR: u64 = 13u64;
-priv const HUD_SLOT_UNDO: u64 = 14u64;
-priv const HUD_SLOT_REDO: u64 = 15u64;
-priv const HUD_SLOT_CLEAR: u64 = 16u64;
-priv const HUD_SLOT_DIV_ACTIONS: u64 = 17u64;
-priv const HUD_SLOT_PASS: u64 = 18u64;
-
-/// Fixed width of HUD child `slot` (mirrors the widths passed in `hud`).
-priv fn hud_slot_width(slot: u64) -> f32 {
-    match slot {
-        0u64 | 1u64 | 14u64 | 15u64 | 16u64 | 18u64 => HUD_BTN_W
-        2u64 | 6u64 | 13u64 | 17u64 => HUD_DIVIDER_W
-        3u64 | 4u64 | 5u64 => HUD_SIZE_W
-        _ => {
-            if slot >= HUD_SLOT_RED && slot < HUD_SLOT_DIV_COLOR {
-                HUD_DOT_SIZE
-            } else {
-                0.0
-            }
-        }
-    }
-}
-
 /// Stable declaration key for HUD child `slot` (`""` for separators).
 priv fn hud_slot_key(slot: u64) -> str {
     match slot {
@@ -106,53 +47,18 @@ priv fn hud_slot_label(slot: u64) -> str {
     }
 }
 
-pub fn hud_slot_center_x(width: f32, panel: inkcore.HudPanel, slot: u64) -> f32 {
-    let (x0, _, _, _) = hud_bounds(width, panel)
-    let (first, end) = panel_range(panel)
-    let s = if slot < end { slot } else { HUD_SLOT_COUNT - 1u64 }
-    let x = x0 + HUD_HIT_MARGIN + HUD_PAD_X
-    let lead: f32 = 0.0
-    let i: u64 = first
-    while i < s {
-        lead += hud_slot_width(i) + HUD_GAP
-        i += 1u64
-    }
-    x + lead + hud_slot_width(s) * 0.5
-}
-
-/// Top-left x of a hover tooltip `tip_w` wide centered under the button at `center_x`, clamped
-/// inside `HUD_TIP_MARGIN` on both screen edges.
-pub fn hud_tip_x(width: f32, center_x: f32, tip_w: f32) -> f32 {
-    let w = if tip_w < 0.0 { 0.0 } else { tip_w }
-    let min_x = HUD_TIP_MARGIN
-    let max_x = width - HUD_TIP_MARGIN - w
-    let ideal = center_x - w * 0.5
-    if ideal < min_x {
-        min_x
-    } else if ideal > max_x {
-        if max_x < min_x { min_x } else { max_x }
-    } else {
-        ideal
-    }
-}
-
-/// Top-left y of the hover tooltip: just below the capsule with `HUD_TIP_GAP`.
-pub fn hud_tip_y() -> f32 {
-    HUD_TOP + HUD_BTN_H + HUD_PAD_Y * 2.0 + HUD_TIP_GAP
-}
-
 /// Returns which HUD child slot is `hovered` under `hud_id` (the capsule row scope), or
 /// `HUD_SLOT_COUNT` when the pointer is not on a labelled HUD button/swatch.
 priv fn hud_slot_under(hovered: ui.Id, hud_id: ui.Id) -> u64 {
     let slot: u64 = 0u64
-    while slot < HUD_SLOT_COUNT {
+    while slot < inkcore.HUD_SLOT_COUNT {
         let label = hud_slot_label(slot)
         if label != "" && hovered == hud_id.child(hud_slot_key(slot)) {
             return slot
         }
         slot += 1u64
     }
-    HUD_SLOT_COUNT
+    inkcore.HUD_SLOT_COUNT
 }
 
 priv fn grid_start(pan: f32) -> f32 {
@@ -269,7 +175,7 @@ priv fn bind_keys(mut v: ui.View<inkcore.Msg>) {
 priv fn hud(mut v: ui.View<inkcore.Msg>, app: inkcore.App, screen: ui.app.Size) {
     let capsule_style = v.style(ui.Style {
         bg: .Some(hud_bg()),
-        radius: HUD_RADIUS,
+        radius: inkcore.HUD_RADIUS,
         border_w: 1.0,
         border: .Some(hud_border()),
         shadow_blur: 16.0,
@@ -280,22 +186,22 @@ priv fn hud(mut v: ui.View<inkcore.Msg>, app: inkcore.App, screen: ui.app.Size) 
         bg: .Some(ui.Color.clear()),
         hover_bg: .Some(hud_hover()),
         pressed_bg: .Some(hud_pressed()),
-        radius: HUD_BTN_RADIUS,
+        radius: inkcore.HUD_BTN_RADIUS,
     })
     let selected_style = v.style(ui.Style {
         bg: .Some(hud_accent_tint()),
         hover_bg: .Some(hud_accent_tint_hover()),
         pressed_bg: .Some(hud_accent_tint_pressed()),
-        radius: HUD_BTN_RADIUS,
+        radius: inkcore.HUD_BTN_RADIUS,
     })
     let divider_style = v.style(ui.Style {
         bg: .Some(hud_divider()),
-        radius: HUD_DIVIDER_W * 0.5,
+        radius: inkcore.HUD_DIVIDER_W * 0.5,
     })
     let row_box = ui.Box {
         w: .Fixed(screen.w),
         h: .Hug,
-        pad: ui.Insets { left: 0.0, top: HUD_TOP, right: inkcore.HUD_RIGHT, bottom: 0.0 },
+        pad: ui.Insets { left: 0.0, top: inkcore.HUD_TOP, right: inkcore.HUD_RIGHT, bottom: 0.0 },
         justify: .End,
         align: .Center,
     }
@@ -303,8 +209,8 @@ priv fn hud(mut v: ui.View<inkcore.Msg>, app: inkcore.App, screen: ui.app.Size) 
         let capsule_box = ui.Box {
             w: .Hug,
             h: .Hug,
-            gap: HUD_GAP,
-            pad: ui.Insets.xy(HUD_PAD_X, HUD_PAD_Y),
+            gap: inkcore.HUD_GAP,
+            pad: ui.Insets.xy(inkcore.HUD_PAD_X, inkcore.HUD_PAD_Y),
             align: .Center,
             style: capsule_style,
         }
@@ -319,12 +225,12 @@ priv fn hud(mut v: ui.View<inkcore.Msg>, app: inkcore.App, screen: ui.app.Size) 
             if app.panel is .Brush {
                 // Tools: pen and eraser keep a selected state (OneNote-like "current pen").
                 let pen_color = if pen_on { hud_accent() } else { hud_icon() }
-                hud_button(mut v, hud_slot_key(HUD_SLOT_PEN), HUD_BTN_W, if pen_on { selected_style } else { regular_style }, .Pen, pen_on, hud_slot_label(HUD_SLOT_PEN), |mut c| {
-                    paint_icon_pen(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, pen_color)
+                hud_button(mut v, hud_slot_key(inkcore.HUD_SLOT_PEN), inkcore.HUD_BTN_W, if pen_on { selected_style } else { regular_style }, .Pen, pen_on, hud_slot_label(inkcore.HUD_SLOT_PEN), |mut c| {
+                    paint_icon_pen(mut c, inkcore.HUD_BTN_W * 0.5, inkcore.HUD_BTN_H * 0.5, pen_color)
                 })
                 let eraser_color = if eraser_on { hud_accent() } else { hud_icon() }
-                hud_button(mut v, hud_slot_key(HUD_SLOT_ERASER), HUD_BTN_W, if eraser_on { selected_style } else { regular_style }, .Eraser, eraser_on, hud_slot_label(HUD_SLOT_ERASER), |mut c| {
-                    paint_icon_eraser(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, eraser_color)
+                hud_button(mut v, hud_slot_key(inkcore.HUD_SLOT_ERASER), inkcore.HUD_BTN_W, if eraser_on { selected_style } else { regular_style }, .Eraser, eraser_on, hud_slot_label(inkcore.HUD_SLOT_ERASER), |mut c| {
+                    paint_icon_eraser(mut c, inkcore.HUD_BTN_W * 0.5, inkcore.HUD_BTN_H * 0.5, eraser_color)
                 })
 
                 hud_separator(mut v, "div-tools", divider_style)
@@ -333,13 +239,13 @@ priv fn hud(mut v: ui.View<inkcore.Msg>, app: inkcore.App, screen: ui.app.Size) 
                 let size = app.doc.size()
                 let thin_on = size is .Thin
                 let thin_color = if thin_on { hud_accent() } else { hud_icon() }
-                hud_size_button(mut v, hud_slot_key(HUD_SLOT_THIN), if thin_on { selected_style } else { regular_style }, .Thin, thin_on, hud_slot_label(HUD_SLOT_THIN), HUD_SIZE_DOT_THIN, thin_color)
+                hud_size_button(mut v, hud_slot_key(inkcore.HUD_SLOT_THIN), if thin_on { selected_style } else { regular_style }, .Thin, thin_on, hud_slot_label(inkcore.HUD_SLOT_THIN), inkcore.HUD_SIZE_DOT_THIN, thin_color)
                 let medium_on = size is .Medium
                 let medium_color = if medium_on { hud_accent() } else { hud_icon() }
-                hud_size_button(mut v, hud_slot_key(HUD_SLOT_MEDIUM), if medium_on { selected_style } else { regular_style }, .Medium, medium_on, hud_slot_label(HUD_SLOT_MEDIUM), HUD_SIZE_DOT_MEDIUM, medium_color)
+                hud_size_button(mut v, hud_slot_key(inkcore.HUD_SLOT_MEDIUM), if medium_on { selected_style } else { regular_style }, .Medium, medium_on, hud_slot_label(inkcore.HUD_SLOT_MEDIUM), inkcore.HUD_SIZE_DOT_MEDIUM, medium_color)
                 let thick_on = size is .Thick
                 let thick_color = if thick_on { hud_accent() } else { hud_icon() }
-                hud_size_button(mut v, hud_slot_key(HUD_SLOT_THICK), if thick_on { selected_style } else { regular_style }, .Thick, thick_on, hud_slot_label(HUD_SLOT_THICK), HUD_SIZE_DOT_THICK, thick_color)
+                hud_size_button(mut v, hud_slot_key(inkcore.HUD_SLOT_THICK), if thick_on { selected_style } else { regular_style }, .Thick, thick_on, hud_slot_label(inkcore.HUD_SLOT_THICK), inkcore.HUD_SIZE_DOT_THICK, thick_color)
 
                 hud_separator(mut v, "div-size", divider_style)
 
@@ -349,7 +255,7 @@ priv fn hud(mut v: ui.View<inkcore.Msg>, app: inkcore.App, screen: ui.app.Size) 
                 while i < 6u64 {
                     let on = ink == i.to_u8()
                     let c = ink_color(i.to_u8())
-                    let slot = HUD_SLOT_RED + i
+                    let slot = inkcore.HUD_SLOT_RED + i
                     hud_color_button(mut v, hud_slot_key(slot), if on { selected_style } else { regular_style }, i.to_u8(), on, hud_slot_label(slot), c)
                     i += 1u64
                 }
@@ -360,31 +266,31 @@ priv fn hud(mut v: ui.View<inkcore.Msg>, app: inkcore.App, screen: ui.app.Size) 
                 // Undo / redo / clear: dimmed when there is nothing to act on.
                 let can_undo = if app.paper.active { app.paper.doc.can_undo() } else { app.doc.can_undo() }
                 let undo_color = if can_undo { hud_icon() } else { hud_icon_muted() }
-                hud_button(mut v, hud_slot_key(HUD_SLOT_UNDO), HUD_BTN_W, regular_style, .Undo, false, hud_slot_label(HUD_SLOT_UNDO), |mut c| {
-                    paint_icon_undo(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, undo_color)
+                hud_button(mut v, hud_slot_key(inkcore.HUD_SLOT_UNDO), inkcore.HUD_BTN_W, regular_style, .Undo, false, hud_slot_label(inkcore.HUD_SLOT_UNDO), |mut c| {
+                    paint_icon_undo(mut c, inkcore.HUD_BTN_W * 0.5, inkcore.HUD_BTN_H * 0.5, undo_color)
                 })
                 let can_redo = if app.paper.active { app.paper.doc.can_redo() } else { app.doc.can_redo() }
                 let redo_color = if can_redo { hud_icon() } else { hud_icon_muted() }
-                hud_button(mut v, hud_slot_key(HUD_SLOT_REDO), HUD_BTN_W, regular_style, .Redo, false, hud_slot_label(HUD_SLOT_REDO), |mut c| {
-                    paint_icon_redo(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, redo_color)
+                hud_button(mut v, hud_slot_key(inkcore.HUD_SLOT_REDO), inkcore.HUD_BTN_W, regular_style, .Redo, false, hud_slot_label(inkcore.HUD_SLOT_REDO), |mut c| {
+                    paint_icon_redo(mut c, inkcore.HUD_BTN_W * 0.5, inkcore.HUD_BTN_H * 0.5, redo_color)
                 })
                 let can_clear = app.doc.stroke_count() > 0u64 || app.paper.doc.stroke_count() > 0u64 || app.paper.doc.pan_x() != 0.0 || app.paper.doc.pan_y() != 0.0
                 let clear_color = if can_clear { hud_icon() } else { hud_icon_muted() }
-                hud_button(mut v, hud_slot_key(HUD_SLOT_CLEAR), HUD_BTN_W, regular_style, .Clear, false, hud_slot_label(HUD_SLOT_CLEAR), |mut c| {
-                    paint_icon_clear(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, clear_color)
+                hud_button(mut v, hud_slot_key(inkcore.HUD_SLOT_CLEAR), inkcore.HUD_BTN_W, regular_style, .Clear, false, hud_slot_label(inkcore.HUD_SLOT_CLEAR), |mut c| {
+                    paint_icon_clear(mut c, inkcore.HUD_BTN_W * 0.5, inkcore.HUD_BTN_H * 0.5, clear_color)
                 })
 
                 hud_separator(mut v, "div-actions", divider_style)
 
                 // Leave drawing mode (back to pass-through); ink is kept.
-                hud_button(mut v, hud_slot_key(HUD_SLOT_PASS), HUD_BTN_W, regular_style, .ToggleMode, false, hud_slot_label(HUD_SLOT_PASS), |mut c| {
-                    paint_icon_passthrough(mut c, HUD_BTN_W * 0.5, HUD_BTN_H * 0.5, hud_icon())
+                hud_button(mut v, hud_slot_key(inkcore.HUD_SLOT_PASS), inkcore.HUD_BTN_W, regular_style, .ToggleMode, false, hud_slot_label(inkcore.HUD_SLOT_PASS), |mut c| {
+                    paint_icon_passthrough(mut c, inkcore.HUD_BTN_W * 0.5, inkcore.HUD_BTN_H * 0.5, hud_icon())
                 })
             }
             let col = ink_color(app.doc.ink())
             let size = app.doc.size()
             let stroke = if size is .Thin { 1.0 } else if size is .Medium { 2.0 } else { 4.0 }
-            hud_button(mut v, "brush-menu", HUD_BRUSH_W, regular_style, .TogglePanel { panel: .Brush }, false, "画笔设置", |mut c| {
+            hud_button(mut v, "brush-menu", inkcore.HUD_BRUSH_W, regular_style, .TogglePanel { panel: .Brush }, false, "画笔设置", |mut c| {
                 if grab {
                     let color = hud_accent()
                     // Spread fingers and a raised thumb distinguish grab from paper movement.
@@ -402,19 +308,19 @@ priv fn hud(mut v: ui.View<inkcore.Msg>, app: inkcore.App, screen: ui.app.Size) 
                     hud_line(mut c, 15.0, 18.0, 15.0, 20.0, 4.0, col)
                     hud_line(mut c, 7.0, 26.0, 23.0, 26.0, stroke, col)
                 }
-                hud_line(mut c, 32.0, 13.0, 36.0, 17.0, HUD_STROKE_WIDTH, hud_icon())
-                hud_line(mut c, 36.0, 17.0, 40.0, 13.0, HUD_STROKE_WIDTH, hud_icon())
+                hud_line(mut c, 32.0, 13.0, 36.0, 17.0, inkcore.HUD_STROKE_WIDTH, hud_icon())
+                hud_line(mut c, 36.0, 17.0, 40.0, 13.0, inkcore.HUD_STROKE_WIDTH, hud_icon())
             })
-            hud_button(mut v, "paper", HUD_BTN_W, if app.paper.visible { selected_style } else { regular_style }, .TogglePaper, app.paper.visible, "草稿纸 [Alt+X]", |mut c| {
+            hud_button(mut v, "paper", inkcore.HUD_BTN_W, if app.paper.visible { selected_style } else { regular_style }, .TogglePaper, app.paper.visible, "草稿纸 [Alt+X]", |mut c| {
                 for i in 0..3u64 {
                     let off = (i.to_f32() - 1.0) * 8.0
-                    let x = HUD_BTN_W * 0.5
-                    let y = HUD_BTN_H * 0.5
+                    let x = inkcore.HUD_BTN_W * 0.5
+                    let y = inkcore.HUD_BTN_H * 0.5
                     hud_line(mut c, x + off, y - 8.0, x + off, y + 8.0, 1.5, hud_icon())
                     hud_line(mut c, x - 8.0, y + off, x + 8.0, y + off, 1.5, hud_icon())
                 }
             })
-            hud_button(mut v, "actions-menu", HUD_BTN_W, regular_style, .TogglePanel { panel: .Actions }, false, "更多操作", |mut c| {
+            hud_button(mut v, "actions-menu", inkcore.HUD_BTN_W, regular_style, .TogglePanel { panel: .Actions }, false, "更多操作", |mut c| {
                 hud_dot(mut c, 10.0, 15.0, 1.8, hud_icon())
                 hud_dot(mut c, 17.0, 15.0, 1.8, hud_icon())
                 hud_dot(mut c, 24.0, 15.0, 1.8, hud_icon())
@@ -432,13 +338,13 @@ priv fn hud(mut v: ui.View<inkcore.Msg>, app: inkcore.App, screen: ui.app.Size) 
     let hovered = v.hovered()
     if !hovered.is_none() {
         let slot = hud_slot_under(hovered, hud_id)
-        if slot < HUD_SLOT_COUNT {
+        if slot < inkcore.HUD_SLOT_COUNT {
             let label = hud_slot_label(slot)
-            let font = ui.Font.sized(HUD_TIP_FONT_PT, ui.FACE_MEDIUM)
+            let font = ui.Font.sized(inkcore.HUD_TIP_FONT_PT, ui.FACE_MEDIUM)
             let text_w = v.measure_text(label, font)
-            let tip_w = text_w + HUD_TIP_PAD_X * 2.0
-            let tip_x = hud_tip_x(screen.w, hud_slot_center_x(screen.w, app.panel, slot), tip_w)
-            show_hud_tip(mut v, screen, tip_x, hud_tip_y(), label, font)
+            let tip_w = text_w + inkcore.HUD_TIP_PAD_X * 2.0
+            let tip_x = inkcore.hud_tip_x(screen.w, inkcore.hud_slot_center_x(screen.w, app.panel, slot), tip_w)
+            show_hud_tip(mut v, screen, tip_x, inkcore.hud_tip_y(), label, font)
         }
     }
 }
@@ -457,8 +363,8 @@ priv fn show_hud_tip(mut v: ui.View<inkcore.Msg>, screen: ui.app.Size, x: f32, y
         bg: .Some(hud_tip_bg())
         border_w: 1.0
         border: .Some(hud_tip_border())
-        radius: HUD_TIP_RADIUS
-        pad: ui.Insets.xy(HUD_TIP_PAD_X, HUD_TIP_PAD_Y)
+        radius: inkcore.HUD_TIP_RADIUS
+        pad: ui.Insets.xy(inkcore.HUD_TIP_PAD_X, inkcore.HUD_TIP_PAD_Y)
         shadow_blur: 10.0
         shadow_dy: 3.0
         shadow_alpha: 0.28
@@ -504,12 +410,12 @@ priv fn hud_button(
     // surface and carries the click route.
     v.col(key, ui.Box {
         w: .Fixed(w),
-        h: .Fixed(HUD_BTN_H),
+        h: .Fixed(inkcore.HUD_BTN_H),
         align: .Center,
         justify: .Center,
         style: style,
     }, |mut v| {
-        v.canvas_static("paint", ui.Size { w, h: HUD_BTN_H }, paint)
+        v.canvas_static("paint", ui.Size { w, h: inkcore.HUD_BTN_H }, paint)
     })
     v.on_click(move msg)
     let flags = if selected { ui.SELECTED } else { 0u8 }
@@ -527,12 +433,12 @@ priv fn hud_size_button(
     dot_r: f32,
     ink: ui.Color,
 ) {
-    hud_button(mut v, key, HUD_SIZE_W, style, .Size { size }, selected, label, |mut c| {
-        let cx = HUD_SIZE_W * 0.5
-        let cy = HUD_BTN_H * 0.5
+    hud_button(mut v, key, inkcore.HUD_SIZE_W, style, .Size { size }, selected, label, |mut c| {
+        let cx = inkcore.HUD_SIZE_W * 0.5
+        let cy = inkcore.HUD_BTN_H * 0.5
         hud_dot(mut c, cx, cy, dot_r, ink)
         if selected {
-            hud_ring(mut c, cx, cy, HUD_SIZE_RING_R, hud_accent(), HUD_STROKE_WIDTH)
+            hud_ring(mut c, cx, cy, inkcore.HUD_SIZE_RING_R, hud_accent(), inkcore.HUD_STROKE_WIDTH)
         }
     })
 }
@@ -547,24 +453,24 @@ priv fn hud_color_button(
     label: str,
     col: ui.Color,
 ) {
-    hud_button(mut v, key, HUD_DOT_SIZE, style, .Color { ink }, selected, label, |mut c| {
-        let cx = HUD_DOT_SIZE * 0.5
-        let cy = HUD_BTN_H * 0.5
-        hud_dot(mut c, cx, cy, HUD_COLOR_DOT_R, col)
+    hud_button(mut v, key, inkcore.HUD_DOT_SIZE, style, .Color { ink }, selected, label, |mut c| {
+        let cx = inkcore.HUD_DOT_SIZE * 0.5
+        let cy = inkcore.HUD_BTN_H * 0.5
+        hud_dot(mut c, cx, cy, inkcore.HUD_COLOR_DOT_R, col)
         // A faint rim keeps the white swatch visible against the graphite capsule.
         if ink == inkcore.INK_WHITE {
-            hud_ring(mut c, cx, cy, HUD_COLOR_DOT_R, ui.Color.srgb(255u8, 255u8, 255u8, 0.35), 1.2)
+            hud_ring(mut c, cx, cy, inkcore.HUD_COLOR_DOT_R, ui.Color.srgb(255u8, 255u8, 255u8, 0.35), 1.2)
         }
         if selected {
-            hud_ring(mut c, cx, cy, HUD_COLOR_RING_R, hud_accent(), HUD_STROKE_WIDTH)
+            hud_ring(mut c, cx, cy, inkcore.HUD_COLOR_RING_R, hud_accent(), inkcore.HUD_STROKE_WIDTH)
         }
     })
 }
 
 priv fn hud_separator(mut v: ui.View<inkcore.Msg>, key: str, style: ui.StyleId) {
     v.rect(key, ui.Box {
-        w: .Fixed(HUD_DIVIDER_W),
-        h: .Fixed(HUD_DIVIDER_H),
+        w: .Fixed(inkcore.HUD_DIVIDER_W),
+        h: .Fixed(inkcore.HUD_DIVIDER_H),
         style,
     })
 }

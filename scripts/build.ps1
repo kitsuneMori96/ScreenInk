@@ -14,8 +14,7 @@
       MSVC:   existing INCLUDE/LIB, vswhere, well-known Build Tools / Visual Studio paths
 
 .PARAMETER Task
-    all (default), check, test, core, pen, lint, build, or run. `all` = check, test, lint, build.
-    core selects the pure inkcore package, without UI or native adapter tests.
+    all (default), check, test, pen, lint, build, or run. `all` = check, test, lint, build.
     pen compiles and runs only the native pen regression with Clang.
     quick builds a dev executable without GUI subsystem or icon processing.
 
@@ -26,7 +25,7 @@
     Build output. The quick task defaults to a separate executable in the system temp directory.
 
 .PARAMETER TestFilter
-    Blood test name substring. Only valid with -Task test or core.
+    Blood test name substring. Only valid with -Task test.
 
 .EXAMPLE
     pwsh -NoProfile -File scripts/build.ps1
@@ -34,7 +33,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('all', 'check', 'test', 'core', 'pen', 'lint', 'build', 'quick', 'run')]
+    [ValidateSet('all', 'check', 'test', 'pen', 'lint', 'build', 'quick', 'run')]
     [string]$Task = 'all',
     [string]$Blood = '',
     [string]$OutFile = '',
@@ -45,7 +44,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $clock = [Diagnostics.Stopwatch]::StartNew()
-if ($TestFilter -and $Task -notin 'test','core') { throw '-TestFilter requires -Task test or core' }
+if ($TestFilter -and $Task -ne 'test') { throw '-TestFilter requires -Task test' }
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -198,7 +197,7 @@ function Invoke-ProjectLint {
 # `assets/screenink.ico` with the Win32 resource-update API: each image becomes RT_ICON
 # (id 1..N) and the directory becomes RT_GROUP_ICON (id 101, the id `win/icon_win.c` loads).
 if ($Task -in 'all','build' -and -not ('ScreenInkExeIcon' -as [type])) {
-    Add-Type -TypeDefinition @'
+    $iconSource = @'
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -271,6 +270,30 @@ public static class ScreenInkExeIcon {
     }
 }
 '@
+    # Roslyn compilation costs ~0.5s per run, so reuse an assembly keyed by the C# source hash.
+    $iconHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($iconSource))).Substring(0, 16)
+    $iconDll = Join-Path ([IO.Path]::GetTempPath()) "ScreenInkExeIcon-$iconHash.dll"
+    $loaded = $false
+    if (Test-Path -LiteralPath $iconDll -PathType Leaf) {
+        try {
+            Add-Type -Path $iconDll
+            $loaded = $true
+        } catch {
+            # Missing or corrupt cache entry: rebuild below.
+        }
+    }
+    if (-not $loaded) {
+        $tempDll = "$iconDll.$PID.tmp.dll"
+        try {
+            Add-Type -TypeDefinition $iconSource -OutputAssembly $tempDll -OutputType Library
+            Move-Item -LiteralPath $tempDll -Destination $iconDll -Force
+            Add-Type -Path $iconDll
+        } catch {
+            Remove-Item -LiteralPath $tempDll -ErrorAction SilentlyContinue
+            # Cache directory is read-only or raced by another build: compile in memory.
+            Add-Type -TypeDefinition $iconSource
+        }
+    }
 }
 
 function Set-ExeIcon {
@@ -357,9 +380,8 @@ if (-not (Test-Path -LiteralPath (Join-Path $repoRoot '.blood'))) {
 foreach ($t in $tasks) {
     switch ($t) {
         'check' { Invoke-Blood -Arguments @('check') }
-        { $_ -in 'test','core' } {
+        'test'  {
             $testArgs = @('test')
-            if ($t -eq 'core') { $testArgs += 'core' }
             if ($TestFilter) { $testArgs += @('-k', $TestFilter) }
             Invoke-Blood -Arguments $testArgs
         }

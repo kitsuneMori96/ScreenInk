@@ -3,9 +3,6 @@ namespace screenink
 /// Window title shown for the overlay.
 pub const WINDOW_TITLE: str = "ScreenInk"
 
-// Avoid Explorer treating the transparent popup as a fullscreen application.
-pub const OVERLAY_BOTTOM_GAP: f32 = 1.0
-
 /// Hotkey ids (must be unique per window, 1..=0xBFFF for Win32 `RegisterHotKey`).
 /// Toggle uses `Alt+Z` with `Ctrl+Alt+D` as a fallback; eraser keeps `Ctrl+Shift+E` and
 /// `Ctrl+Alt+E`. Each combo registers independently, so one being owned by another app (Edge
@@ -52,39 +49,3 @@ pub const VK_ESCAPE: u64 = 0x1Bu64
 
 /// Foreground changes supersede title-only notifications in the Win32 queue.
 pub const FOREGROUND_CHANGED: i32 = 2i32
-
-/// Top-center HUD capsule dimensions (logical px). One horizontal capsule keeps the toolbar out
-/// of the way of subtitles and slide notes at the bottom of the screen.
-pub const HUD_BRUSH_W: f32 = 48.0
-pub const HUD_TOP: f32 = 10.0
-pub const HUD_PAD_X: f32 = 10.0
-pub const HUD_PAD_Y: f32 = 7.0
-pub const HUD_GAP: f32 = 6.0
-pub const HUD_RADIUS: f32 = 22.0
-pub const HUD_BTN_W: f32 = 34.0
-pub const HUD_BTN_H: f32 = 30.0
-pub const HUD_BTN_RADIUS: f32 = 9.0
-pub const HUD_ICON: f32 = 20.0
-pub const HUD_DOT_SIZE: f32 = 28.0
-pub const HUD_SIZE_W: f32 = 24.0
-pub const HUD_DIVIDER_W: f32 = 1.0
-pub const HUD_DIVIDER_H: f32 = 20.0
-/// Extra logical margin around the HUD capsule for pen hit-testing (toolbar forwarding).
-pub const HUD_HIT_MARGIN: f32 = 4.0
-pub const HUD_STROKE_WIDTH: f32 = 1.8
-/// Radii (logical px) of the palette dots and the selected-color ring.
-pub const HUD_COLOR_DOT_R: f32 = 6.4
-pub const HUD_COLOR_RING_R: f32 = 10.6
-/// Dots of the three pen-thickness buttons (thin / medium / thick).
-pub const HUD_SIZE_DOT_THIN: f32 = 2.0
-pub const HUD_SIZE_DOT_MEDIUM: f32 = 3.3
-pub const HUD_SIZE_DOT_THICK: f32 = 4.7
-pub const HUD_SIZE_RING_R: f32 = 10.0
-/// Hover shortcut tooltip shown just under the hovered HUD control.
-pub const HUD_TIP_GAP: f32 = 6.0
-pub const HUD_TIP_PAD_X: f32 = 10.0
-pub const HUD_TIP_PAD_Y: f32 = 5.0
-pub const HUD_TIP_RADIUS: f32 = 8.0
-pub const HUD_TIP_FONT_PT: f32 = 12.0
-/// Minimum distance the tooltip keeps from the left/right screen edges.
-pub const HUD_TIP_MARGIN: f32 = 8.0

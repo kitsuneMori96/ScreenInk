@@ -1,0 +1,111 @@
+namespace inkcore
+
+// Pure HUD layout geometry and overlay logical size. Root view/overlay code wraps these into
+// ui elements; all hit-testing and tooltip placement stays testable without a window host.
+
+/// Expanded controls precede the two fixed launchers. Layout, hover and pen use the same slots.
+pub fn panel_range(panel: inkcore.HudPanel) -> (u64, u64) {
+    match panel {
+        .Brush => (0u64, HUD_SLOT_UNDO),
+        .Actions => (HUD_SLOT_UNDO, HUD_SLOT_COUNT),
+        .Closed => (0u64, 0u64)
+    }
+}
+
+pub fn hud_bounds(width: f32, panel: inkcore.HudPanel) -> (f32, f32, f32, f32) {
+    let (i, end) = panel_range(panel)
+    let capsule_w = HUD_PAD_X * 2.0 + HUD_BRUSH_W + (HUD_GAP + HUD_BTN_W) * 2.0
+    while i < end {
+        capsule_w += hud_slot_width(i) + HUD_GAP
+        i += 1u64
+    }
+    let capsule_h = HUD_BTN_H + HUD_PAD_Y * 2.0
+    let x0 = width - inkcore.HUD_RIGHT - capsule_w - HUD_HIT_MARGIN
+    let x1 = x0 + capsule_w + HUD_HIT_MARGIN * 2.0
+    let y0 = HUD_TOP - HUD_HIT_MARGIN
+    let y1 = HUD_TOP + capsule_h + HUD_HIT_MARGIN
+    (x0, y0, x1, y1)
+}
+
+/// Child slots of the HUD capsule row in declaration order (buttons, separators and swatches):
+/// 19 children separated by 18 `HUD_GAP`s inside `HUD_PAD_X` padding. Keep in sync with `hud`.
+pub const HUD_SLOT_COUNT: u64 = 19u64;
+
+pub const HUD_SLOT_PEN: u64 = 0u64;
+pub const HUD_SLOT_ERASER: u64 = 1u64;
+pub const HUD_SLOT_DIV_TOOLS: u64 = 2u64;
+pub const HUD_SLOT_THIN: u64 = 3u64;
+pub const HUD_SLOT_MEDIUM: u64 = 4u64;
+pub const HUD_SLOT_THICK: u64 = 5u64;
+pub const HUD_SLOT_DIV_SIZE: u64 = 6u64;
+pub const HUD_SLOT_RED: u64 = 7u64;
+pub const HUD_SLOT_DIV_COLOR: u64 = 13u64;
+pub const HUD_SLOT_UNDO: u64 = 14u64;
+pub const HUD_SLOT_REDO: u64 = 15u64;
+pub const HUD_SLOT_CLEAR: u64 = 16u64;
+pub const HUD_SLOT_DIV_ACTIONS: u64 = 17u64;
+pub const HUD_SLOT_PASS: u64 = 18u64;
+
+/// Fixed width of HUD child `slot` (mirrors the widths passed in `hud`).
+pub fn hud_slot_width(slot: u64) -> f32 {
+    match slot {
+        0u64 | 1u64 | 14u64 | 15u64 | 16u64 | 18u64 => HUD_BTN_W
+        2u64 | 6u64 | 13u64 | 17u64 => HUD_DIVIDER_W
+        3u64 | 4u64 | 5u64 => HUD_SIZE_W
+        _ => {
+            if slot >= HUD_SLOT_RED && slot < HUD_SLOT_DIV_COLOR {
+                HUD_DOT_SIZE
+            } else {
+                0.0
+            }
+        }
+    }
+}
+
+pub fn hud_slot_center_x(width: f32, panel: inkcore.HudPanel, slot: u64) -> f32 {
+    let (x0, _, _, _) = hud_bounds(width, panel)
+    let (first, end) = panel_range(panel)
+    let s = if slot < end { slot } else { HUD_SLOT_COUNT - 1u64 }
+    let x = x0 + HUD_HIT_MARGIN + HUD_PAD_X
+    let lead: f32 = 0.0
+    let i: u64 = first
+    while i < s {
+        lead += hud_slot_width(i) + HUD_GAP
+        i += 1u64
+    }
+    x + lead + hud_slot_width(s) * 0.5
+}
+
+/// Top-left x of a hover tooltip `tip_w` wide centered under the button at `center_x`, clamped
+/// inside `HUD_TIP_MARGIN` on both screen edges.
+pub fn hud_tip_x(width: f32, center_x: f32, tip_w: f32) -> f32 {
+    let w = if tip_w < 0.0 { 0.0 } else { tip_w }
+    let min_x = HUD_TIP_MARGIN
+    let max_x = width - HUD_TIP_MARGIN - w
+    let ideal = center_x - w * 0.5
+    if ideal < min_x {
+        min_x
+    } else if ideal > max_x {
+        if max_x < min_x { min_x } else { max_x }
+    } else {
+        ideal
+    }
+}
+
+/// Top-left y of the hover tooltip: just below the capsule with `HUD_TIP_GAP`.
+pub fn hud_tip_y() -> f32 {
+    HUD_TOP + HUD_BTN_H + HUD_PAD_Y * 2.0 + HUD_TIP_GAP
+}
+
+/// Logical size of the overlay window in DIP, leaving the bottom pixel outside so Explorer does
+/// not treat it as a fullscreen application.
+@derive(Copy)
+pub struct OverlaySize {
+    pub w: f32
+    pub h: f32
+}
+
+pub fn overlay_size(width: f32, height: f32, dpi: f32) -> OverlaySize {
+    let scale = dpi / 96.0
+    OverlaySize { w: width / scale, h: height / scale - OVERLAY_BOTTOM_GAP }
+}

@@ -18,7 +18,7 @@ pub struct Win {}
 /// pass-through mode.
 priv fn sync_pen_hud_hit(width: f32, interactive: bool, panel: inkcore.HudPanel) needs { PenWin } {
     if interactive {
-        let (x0, y0, x1, y1) = hud_bounds(width, panel)
+        let (x0, y0, x1, y1) = inkcore.hud_bounds(width, panel)
         set_pen_hud_rect(x0, y0, x1, y1)
     } else {
         set_pen_hud_rect(0.0, 0.0, 0.0, 0.0)

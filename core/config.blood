@@ -75,7 +75,46 @@ pub const PAPER_INK_BUDGET: u64 = (FRAME_INK_SEGMENTS - 128u64) / 2u64
 /// it; the oldest page is dropped past this limit so long sessions keep bounded memory.
 pub const BOARD_LIMIT: u64 = 24u64
 
+/// Top-center HUD capsule dimensions (logical px). One horizontal capsule keeps the toolbar out
+/// of the way of subtitles and slide notes at the bottom of the screen.
+/// Extra logical margin around the HUD capsule for pen hit-testing (toolbar forwarding).
+/// Radii (logical px) of the palette dots and the selected-color ring.
+/// Dots of the three pen-thickness buttons (thin / medium / thick).
+/// Hover shortcut tooltip shown just under the hovered HUD control.
+/// Minimum distance the tooltip keeps from the left/right screen edges.
+pub const HUD_BRUSH_W: f32 = 48.0
+pub const HUD_TOP: f32 = 10.0
+pub const HUD_PAD_X: f32 = 10.0
+pub const HUD_PAD_Y: f32 = 7.0
+pub const HUD_GAP: f32 = 6.0
+pub const HUD_RADIUS: f32 = 22.0
+pub const HUD_BTN_W: f32 = 34.0
+pub const HUD_BTN_H: f32 = 30.0
+pub const HUD_BTN_RADIUS: f32 = 9.0
+pub const HUD_ICON: f32 = 20.0
+pub const HUD_DOT_SIZE: f32 = 28.0
+pub const HUD_SIZE_W: f32 = 24.0
+pub const HUD_DIVIDER_W: f32 = 1.0
+pub const HUD_DIVIDER_H: f32 = 20.0
+pub const HUD_HIT_MARGIN: f32 = 4.0
+pub const HUD_STROKE_WIDTH: f32 = 1.8
+pub const HUD_COLOR_DOT_R: f32 = 6.4
+pub const HUD_COLOR_RING_R: f32 = 10.6
+pub const HUD_SIZE_DOT_THIN: f32 = 2.0
+pub const HUD_SIZE_DOT_MEDIUM: f32 = 3.3
+pub const HUD_SIZE_DOT_THICK: f32 = 4.7
+pub const HUD_SIZE_RING_R: f32 = 10.0
+pub const HUD_TIP_GAP: f32 = 6.0
+pub const HUD_TIP_PAD_X: f32 = 10.0
+pub const HUD_TIP_PAD_Y: f32 = 5.0
+pub const HUD_TIP_RADIUS: f32 = 8.0
+pub const HUD_TIP_FONT_PT: f32 = 12.0
+pub const HUD_TIP_MARGIN: f32 = 8.0
+
 // Shared layout margin and mode trigger identifiers.
 pub const HOTKEY_TOGGLE: u32 = 1u32
 pub const HOTKEY_TOGGLE_ALT: u32 = 5u32
 pub const HUD_RIGHT: f32 = 16.0
+
+// Avoid Explorer treating the transparent popup as a fullscreen application.
+pub const OVERLAY_BOTTOM_GAP: f32 = 1.0

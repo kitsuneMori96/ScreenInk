@@ -21,8 +21,8 @@ extern service OverlayWin {
 }
 
 pub fn overlay_size(width: f32, height: f32, dpi: f32) -> ui.app.Size {
-    let scale = dpi / 96.0
-    ui.app.Size.new(width / scale, height / scale - OVERLAY_BOTTOM_GAP)
+    let size = inkcore.overlay_size(width, height, dpi)
+    ui.app.Size.new(size.w, size.h)
 }
 
 /// Full-screen transparent HUD. The window always opens interactive (`ignores_mouse = false`):

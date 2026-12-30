@@ -1,33 +1,29 @@
-namespace screenink
+namespace inkcore
 
-// Pure view-geometry tests: the HUD hit rectangle must mirror the capsule layout in `view.blood`
+// Pure HUD geometry tests: the hit rectangle must mirror the capsule layout in `view.blood`
 // (19 children, 18 gaps, padding, and the hit margin) so pen contacts over the toolbar never
 // start ink strokes.
 
-priv fn approx_view(got: f32, want: f32) -> bool {
+priv fn approx_hud(got: f32, want: f32) -> bool {
     let d = got - want
     d < 0.0001 && d > -0.0001
 }
 
 test "scaled desktop shares its logical width with pen hit testing" {
     let size = overlay_size(1800.0, 1200.0, 144.0)
-    assert approx_view(size.w, 1200.0)
-    assert approx_view(size.h, 799.0)
+    assert approx_hud(size.w, 1200.0)
+    assert approx_hud(size.h, 799.0)
     let (left, _, right, _) = hud_bounds(size.w, .Closed)
     assert left > size.w * 0.5
-    assert approx_view(right, size.w - inkcore.HUD_RIGHT + HUD_HIT_MARGIN)
-    assert approx_view(overlay_size(1366.0, 768.0, 96.0).h, 767.0)
+    assert approx_hud(right, size.w - HUD_RIGHT + HUD_HIT_MARGIN)
+    assert approx_hud(overlay_size(1366.0, 768.0, 96.0).h, 767.0)
 }
 
 test "overlay leaves the bottom logical pixel outside its window at creation" {
-    let spec = overlay_spec(overlay_size(1920.0, 1080.0, 120.0))
-    match spec.kind {
-        .OverlayHud { size, origin: _, ignores_mouse: _, visible: _ } => {
-            assert approx_view(size.h, 863.0)
-            assert approx_view(size.w, 1536.0)
-        }
-        _ => assert false
-    }
+    let size = overlay_size(1920.0, 1080.0, 120.0)
+    assert approx_hud(size.h, 863.0)
+    assert approx_hud(size.w, 1536.0)
+    assert approx_hud(OVERLAY_BOTTOM_GAP, 1.0)
 }
 
 test "expanded HUD grows left without moving either launcher" {
@@ -36,24 +32,24 @@ test "expanded HUD grows left without moving either launcher" {
     let (more, _, m, _) = hud_bounds(1200.0, .Actions)
     assert brush < more && more < x
     assert b == right && m == right
-    assert approx_view(hud_slot_center_x(1200.0, .Brush, 0u64), brush + HUD_HIT_MARGIN + HUD_PAD_X + HUD_BTN_W * 0.5)
+    assert approx_hud(hud_slot_center_x(1200.0, .Brush, 0u64), brush + HUD_HIT_MARGIN + HUD_PAD_X + HUD_BTN_W * 0.5)
 }
 
 test "hud_tip_x centers under the control and clamps to screen margins" {
     let w: f32 = 120.0
     let mid = 1536.0 * 0.5
-    assert approx_view(hud_tip_x(1536.0, mid, w), mid - w * 0.5)
+    assert approx_hud(hud_tip_x(1536.0, mid, w), mid - w * 0.5)
     // Near the left edge: clamped to the margin.
-    assert approx_view(hud_tip_x(1536.0, 20.0, w), HUD_TIP_MARGIN)
+    assert approx_hud(hud_tip_x(1536.0, 20.0, w), HUD_TIP_MARGIN)
     // Near the right edge: right edge stays one margin inside the screen.
     let right = hud_tip_x(1536.0, 1536.0 - 20.0, w)
-    assert approx_view(right, 1536.0 - HUD_TIP_MARGIN - w)
+    assert approx_hud(right, 1536.0 - HUD_TIP_MARGIN - w)
     assert right + w <= 1536.0 - HUD_TIP_MARGIN + 0.0001
     // A tooltip wider than the available width still starts at the left margin.
     let huge = 1536.0
-    assert approx_view(hud_tip_x(1536.0, mid, huge), HUD_TIP_MARGIN)
+    assert approx_hud(hud_tip_x(1536.0, mid, huge), HUD_TIP_MARGIN)
 
     let bottom = HUD_TOP + HUD_BTN_H + HUD_PAD_Y * 2.0
-    assert approx_view(hud_tip_y(), bottom + HUD_TIP_GAP)
+    assert approx_hud(hud_tip_y(), bottom + HUD_TIP_GAP)
     assert hud_tip_y() > bottom
 }

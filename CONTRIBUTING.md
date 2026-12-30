@@ -66,8 +66,8 @@ pwsh -NoProfile -File scripts/build.ps1 -Task build -Dev   # -O0 且保留 dbg �
 
 ### 常量与魔法数字
 
-- 可调参数集中在 `config.blood`；颜色 id 与 `ink_color` 映射集中在 `palette.blood`。
-- 新增颜色：加 `INK_*` 常量、`ink_color` 分支、`INK_COUNT`，补 `palette_tests.blood`，再在 `view.blood` 加按钮/按键并在 README 快捷键表登记。
+- 可调参数集中在 `core/config.blood`（领域与 HUD 几何）或 `config.blood`（根包平台）；颜色 id/RGB 在 `core/palette.blood`，`ui.Color` 包装在 `palette.blood`。
+- 新增颜色：加 `INK_*` 常量、`ink_color` 分支、`INK_COUNT`，补 `core/palette_tests.blood`，再在 `view.blood` 加按钮/按键并在 README 快捷键表登记。
 - 只有 0/1、调色板 RGB、空字符串等自解释字面量允许直接写在逻辑里。
 
 ### 错误与失败
@@ -78,9 +78,9 @@ pwsh -NoProfile -File scripts/build.ps1 -Task build -Dev   # -O0 且保留 dbg �
 
 ### 测试
 
-- 纯逻辑（领域运算、状态迁移、调色板）都要有单元测试，放在对应 `*_tests.blood`；测试不得打开窗口或依赖系统状态。
+- 纯逻辑（领域运算、状态迁移、调色板、HUD 几何）都要有单元测试，全部放在 `core/*_tests.blood`；测试不得打开窗口或依赖系统状态，也不要放回根包（会触发原生链接并禁用结果缓存）。
 - 测试名用英文小写行为描述（如 `undo removes one stroke at a time and ends the gesture`），一个测试只验证一类行为。
-- 浮点比较用容差（`core/ink_tests.blood` 的 `approx`；其他测试文件的辅助函数因同命名空间不重名，分别叫 `approx_app`、`approx_pen`），不要直接 `==` 字面量。
+- 浮点比较用容差（`core/ink_tests.blood` 的 `approx`；其他测试文件的辅助函数因同命名空间不重名，分别叫 `approx_app`、`approx_pen`、`approx_view`、`approx_hud`），不要直接 `==` 字面量。
 - 修 bug 先写能复现的失败测试，再修到通过。
 - 涉及窗口、热键、透明穿透、压感的改动无法自动测时，在提交信息或 PR 中贴出实机验证步骤与结果（窗口样式、探针场景、截图路径等）。压感可用 `CreateSyntheticPointerDevice(PT_PEN, ...)` + `InjectSyntheticPointerInput` 注入合成笔做端到端探针，不需要真实数位板；触摸误触场景可用同法注入 `PT_TOUCH`。
 
