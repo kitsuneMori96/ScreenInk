@@ -77,7 +77,9 @@ pwsh -NoProfile -File scripts/build.ps1 -Task test
 pwsh -NoProfile -File scripts/build.ps1 -Task build -Dev
 ```
 
-`scripts/build.ps1` 会自动定位 Blood、Clang 并导入 `vcvars64.bat` 的环境变量；可用 `-Blood <path>`、`BLOOD_EXE`、`BLOOD_HOME`、`BLOOD_CC` 覆盖路径。构建产物在仓库根目录 `screenink.exe`（已被 `.gitignore` 忽略）。
+`scripts/build.ps1` 会自动定位 Blood 和 Clang；可用 `-Blood <path>`、`BLOOD_EXE`、`BLOOD_HOME`、`BLOOD_CC` 覆盖路径。构建产物在仓库根目录 `screenink.exe`（已被 `.gitignore` 忽略）。
+
+脚本优先复用已有的 `INCLUDE` 和 `LIB`。标准 x64 环境只有一个 Windows SDK 时，直接读取默认 MSVC 版本并检查头文件、库和链接工具。多个 SDK、自定义版本或文件不齐时回退到 `vcvars64.bat`。日志里的 MSVC 耗时已计入 `setup`。
 
 手动调用 Blood 时，请先确保 `blood` 和 `clang` 在 `PATH` 中、设置 `BLOOD_CC`，并在已导入 MSVC 环境的终端里运行，否则链接阶段会报 `concurrenycsal.h resolves outside package root` 一类的错误。
 

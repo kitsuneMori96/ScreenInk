@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Prepares the toolchain environment (Blood on PATH, BLOOD_CC, MSVC include/lib variables from
-    vcvars64.bat) and then runs the selected tasks from the repository root. Blood's `ui` package
+    installed x64 tools or vcvars64.bat) and then runs the selected tasks from the repository root. Blood's `ui` package
     compiles a Windows C shell, so test/build need the MSVC environment even for pure-logic tests.
 
     Toolchain discovery order:
@@ -94,7 +94,56 @@ $env:BLOOD_CC = $clangExe
 if (($env:PATH -split ';') -notcontains $clangDir) { $env:PATH = "$clangDir;$env:PATH" }
 
 # --- MSVC environment (needed when linking the ui package C shell) -------------------------------
+function Initialize-X64Tools([string]$vcvars) {
+    # Only use the unambiguous stock layout. Leave custom SDK selection to vcvars.
+    if ($env:WindowsSDKVersion -or $env:WindowsSdkDir -or $env:VCToolsVersion -or
+        $env:VCToolsInstallDir -or $env:INCLUDE -or $env:LIB -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { return $false }
+    $aux = Split-Path -Parent $vcvars
+    $vc = Split-Path -Parent (Split-Path -Parent $aux)
+    $versionFile = Join-Path $aux 'Microsoft.VCToolsVersion.default.txt'
+    $sdk = Get-ItemPropertyValue 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' KitsRoot10 -ErrorAction SilentlyContinue
+    if (!$sdk -or !(Test-Path -LiteralPath $versionFile)) { return $false }
+    $versions = @(Get-ChildItem -LiteralPath "$sdk\Include" -Directory -ErrorAction SilentlyContinue | Where-Object Name -Match '^10\.0\.\d+\.\d+$')
+    if ($versions.Count -ne 1) { return $false }
+    $ver = $versions[0].Name
+    $toolVer = [IO.File]::ReadAllText($versionFile).Trim()
+    $tools = "$vc\Tools\MSVC\$toolVer"
+    $bin = "$tools\bin\Hostx64\x64"
+    $sdkBin = "$sdk\bin\$ver\x64"
+    $inc = $versions[0].FullName
+    $lib = "$sdk\Lib\$ver"
+    foreach ($file in "$bin\link.exe", "$sdkBin\rc.exe", "$tools\include\vcruntime.h", "$tools\lib\x64\libcmt.lib",
+        "$inc\um\windows.h", "$inc\shared\winapifamily.h", "$inc\ucrt\stdio.h", "$lib\um\x64\kernel32.lib", "$lib\ucrt\x64\ucrt.lib") {
+        if (![IO.File]::Exists($file)) { return $false }
+    }
+    $env:VCINSTALLDIR = "$vc\"
+    $env:VCToolsInstallDir = "$tools\"
+    $env:VCToolsVersion = $toolVer
+    $env:WindowsSdkDir = $sdk
+    $env:WindowsSDKVersion = "$ver\"
+    $env:UCRTVersion = $ver
+    $env:INCLUDE = "$tools\include;$inc\ucrt;$inc\um;$inc\shared;$inc\winrt;$inc\cppwinrt"
+    $env:LIB = "$tools\lib\x64;$lib\ucrt\x64;$lib\um\x64"
+    $env:PATH = "$bin;$sdkBin;$env:PATH"
+    return $true
+}
+
+function Import-VcVars([string]$vcvars) {
+    $vcEnvLines = & cmd.exe /d /c "call `"$vcvars`" >nul 2>&1 && set"
+    if ($LASTEXITCODE -ne 0) { throw "Failed to load the MSVC environment from $vcvars" }
+    $keep = @('INCLUDE', 'LIB', 'LIBPATH', 'PATH', 'WindowsSdkDir', 'WindowsSDKVersion', 'VCToolsInstallDir', 'VCToolsVersion', 'UCRTVersion', 'VCINSTALLDIR')
+    foreach ($line in $vcEnvLines) {
+        $eq = $line.IndexOf('=')
+        if ($eq -le 0) { continue }
+        $name = $line.Substring(0, $eq)
+        if ($keep -contains $name) {
+            Set-Item -Path "env:$name" -Value $line.Substring($eq + 1)
+        }
+    }
+}
+
 if ($Task -notin 'check','lint','pen' -and -not ($env:INCLUDE -and $env:LIB)) {
+    $msvcTimer = [Diagnostics.Stopwatch]::StartNew()
     $vcvarsCandidates = New-Object System.Collections.Generic.List[string]
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
@@ -112,17 +161,13 @@ if ($Task -notin 'check','lint','pen' -and -not ($env:INCLUDE -and $env:LIB)) {
     if (-not $vcvars) {
         throw 'vcvars64.bat was not found. Install Visual Studio Build Tools with the C++ workload, or run this script from a Developer PowerShell where INCLUDE and LIB are already set.'
     }
-    $vcEnvLines = & cmd.exe /c "call `"$vcvars`" >nul 2>&1 && set"
-    if ($LASTEXITCODE -ne 0) { throw "Failed to load the MSVC environment from $vcvars" }
-    $keep = @('INCLUDE', 'LIB', 'LIBPATH', 'PATH', 'WindowsSdkDir', 'WindowsSDKVersion', 'VCToolsInstallDir', 'VCToolsVersion', 'UCRTVersion', 'VCINSTALLDIR')
-    foreach ($line in $vcEnvLines) {
-        $eq = $line.IndexOf('=')
-        if ($eq -le 0) { continue }
-        $name = $line.Substring(0, $eq)
-        if ($keep -contains $name) {
-            Set-Item -Path "env:$name" -Value $line.Substring($eq + 1)
-        }
+    if (Initialize-X64Tools $vcvars) {
+        $method = 'x64'
+    } else {
+        Import-VcVars $vcvars
+        $method = 'vcvars64'
     }
+    Write-Host ('[time] MSVC ({0}, included in setup): {1:N3}s' -f $method, $msvcTimer.Elapsed.TotalSeconds)
     # vcvars prepends its own PATH entries and can drop our tool directories; restore them.
     $prefix = @($bloodDir, $clangDir)
     $env:PATH = (($prefix + ($env:PATH -split ';') | Select-Object -Unique) -join ';')

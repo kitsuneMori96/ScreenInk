@@ -9,7 +9,7 @@ Start here: `README.md`（功能/操作/限制）、`CONTRIBUTING.md`（约定/�
 - 内循环：`pwsh -NoProfile -File scripts/build.ps1 -Task test`
 - 收尾（提交前必须全绿）：`pwsh -NoProfile -File scripts/build.ps1`（check + test + lint + build）
 - 单步：`-Task check | test | lint | build | run`；`-Dev` 为 `-O0` 且保留 `dbg`
-- 不要直接裸跑 `blood build`/`blood test` 除非已导入 MSVC 环境；脚本会自动发现 Blood、Clang 并导入 `vcvars64.bat`
+- 不要直接裸跑 `blood build`/`blood test` 除非已导入 MSVC 环境；脚本自动发现 Blood、Clang 和 x64 工具链，非标准布局回退到 `vcvars64.bat`
 
 ## 模块地图（都在 `namespace screenink`）
 
