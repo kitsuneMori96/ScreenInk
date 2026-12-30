@@ -33,7 +33,7 @@ priv fn sync_cursor(a: App) needs { PenWin } {
 
 /// Process entry point. Returns 0 on a normal close, 2 if the overlay could not be opened.
 pub fn main() -> u8 {
-    provide { ui.WindowHost, PenWin, IconWin, TrayWin, PageWin, ShortcutWin, OverlayWin, TimingWin } {
+    provide { ui.WindowHost, PenWin, IconWin, TrayWin, PageWin, ShortcutWin, OverlayWin, TimingWin, TileWin } {
         let claim = OverlayWin.claim()
         if claim == 0i32 { return 0u8 }
         if claim < 0i32 { return 2u8 }
@@ -237,7 +237,8 @@ pub fn main() -> u8 {
                         let leased = r.take_slot(slot)
                         if move leased is .Some(lw) {
                             defer r.restore_slot(slot, move lw)
-                            draw(app, screen, mut lw.session.scene.draft)
+                            let tiles = paper_images(h, app.paper)
+                            draw(app, screen, tiles, mut lw.session.scene.draft)
                         }
                         pump = r.after_draw()
                         sync_cursor(app)

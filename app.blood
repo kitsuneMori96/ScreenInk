@@ -248,11 +248,12 @@ pub fn App.handle(mut a: App, move msg: Msg) {
             if !a.motion.running || t <= a.motion.t { return }
             let ms = (t - a.motion.t).to_f32() / 1000000.0
             a.motion.t = t
-            let decay = GLIDE_DECAY_MS / (GLIDE_DECAY_MS + ms)
+            let decay = std.f32.pow(2.7182818, -ms / GLIDE_DECAY_MS)
+            let distance = GLIDE_DECAY_MS * (1.0 - decay)
+            let dx = distance * a.motion.vx
+            let dy = distance * a.motion.vy
             a.motion.vx *= decay
             a.motion.vy *= decay
-            let dx = ms * a.motion.vx
-            let dy = ms * a.motion.vy
             if a.paper.active { a.paper.doc.glide(dx, dy) } else { a.doc.glide(dx, dy) }
             a.motion.running = a.motion.moving()
         }

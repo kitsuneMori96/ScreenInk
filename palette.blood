@@ -18,17 +18,18 @@ pub const INK_WHITE: u8 = 5u8
 pub const INK_COUNT: u8 = 6u8
 
 /// Resolves a palette id to its opaque color; unknown ids fall back to red.
-pub fn ink_color(ink: u8) -> ui.Color {
+pub fn ink_rgb(ink: u8) -> u32 {
     match ink {
-        0u8 => ui.Color.srgb(255u8, 59u8, 48u8, 1.0)
-        1u8 => ui.Color.srgb(255u8, 204u8, 0u8, 1.0)
-        2u8 => ui.Color.srgb(52u8, 199u8, 89u8, 1.0)
-        3u8 => ui.Color.srgb(0u8, 199u8, 190u8, 1.0)
-        4u8 => ui.Color.srgb(50u8, 173u8, 255u8, 1.0)
-        5u8 => ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
-        _ => ui.Color.srgb(255u8, 59u8, 48u8, 1.0)
+        1u8 => 0xffcc00u32
+        2u8 => 0x34c759u32
+        3u8 => 0x00c7beu32
+        4u8 => 0x32adffu32
+        5u8 => 0xffffffu32
+        _ => 0xff3b30u32
     }
 }
+
+pub fn ink_color(ink: u8) -> ui.Color { ui.Color.from_rgb(ink_rgb(ink), 1.0) }
 
 /// Dark halo painted underneath every stroke so thin ink stays readable on both white slides
 /// and dark video backgrounds.

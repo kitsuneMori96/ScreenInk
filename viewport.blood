@@ -1,0 +1,85 @@
+namespace screenink
+
+// Segment ranges include both endpoints. A tap has first == last.
+@derive(Copy)
+pub struct Span {
+    pub stroke: u64
+    pub first: u64
+    pub last: u64
+}
+
+pub struct Cell {
+    pub spans: Vec<Span> = []
+    pub revision: u64 = 0u64
+}
+
+pub struct Grid {
+    priv lookup: std.Map<u64, u64> = std.Map.new<u64, u64>()
+    pub cells: Vec<Cell> = []
+}
+
+pub fn tile_of(x: f32) -> i32 { std.f32.floor(x / INK_TILE).to_i32() }
+
+priv fn tile_key(x: i32, y: i32) -> u64 {
+    let a = (x.to_i64() + 2147483648i64).to_u64()
+    let b = (y.to_i64() + 2147483648i64).to_u64()
+    a * 4294967296u64 + b
+}
+
+pub fn Grid.find(g: Grid, x: i32, y: i32) -> Option<u64> {
+    g.lookup.get_cloned(tile_key(x, y))
+}
+
+pub fn Grid.record(mut g: Grid, stroke: u64, last: u64, a: Ink, b: Ink) {
+    let left = tile_of(std.f32.min(a.x, b.x) - INK_MARGIN)
+    let top = tile_of(std.f32.min(a.y, b.y) - INK_MARGIN)
+    let right = tile_of(std.f32.max(a.x, b.x) + INK_MARGIN)
+    let bottom = tile_of(std.f32.max(a.y, b.y) + INK_MARGIN)
+    let first = if last > 0u64 { last - 1u64 } else { 0u64 }
+    let y = top
+    while y <= bottom {
+        let x = left
+        while x <= right {
+            let slot = match g.find(x, y) {
+                .Some(id) => id
+                .None => {
+                    let id = g.cells.len()
+                    g.lookup.insert(tile_key(x, y), id)
+                    g.cells.push(Cell {})
+                    id
+                }
+            }
+            let n = g.cells[slot].spans.len()
+            if n > 0u64 && g.cells[slot].spans[n - 1u64].stroke == stroke && g.cells[slot].spans[n - 1u64].last >= first {
+                g.cells[slot].spans[n - 1u64].last = last
+            } else {
+                g.cells[slot].spans.push(Span { stroke, first, last })
+            }
+            g.cells[slot].revision += 1u64
+            x += 1i32
+        }
+        y += 1i32
+    }
+}
+
+@derive(Copy)
+pub struct VisibleTile {
+    pub x: i32
+    pub y: i32
+    pub slot: u64
+}
+
+pub fn InkDoc.visible_tiles(d: InkDoc, w: f32, h: f32) -> Vec<VisibleTile> {
+    let tiles: Vec<VisibleTile> = []
+    if d.strokes.len() == 0u64 || w <= 0.0 || h <= 0.0 { return tiles }
+    let y = tile_of(-d.pan_y())
+    while y.to_f32() * INK_TILE < h - d.pan_y() {
+        let x = tile_of(-d.pan_x())
+        while x.to_f32() * INK_TILE < w - d.pan_x() {
+            if d.grid.find(x, y) is .Some(slot) { tiles.push(VisibleTile { x, y, slot }) }
+            x += 1i32
+        }
+        y += 1i32
+    }
+    tiles
+}

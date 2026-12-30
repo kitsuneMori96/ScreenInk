@@ -87,6 +87,8 @@ pub fn PageInk.has_content(p: PageInk) -> bool {
 /// come within `ERASER_RADIUS` of the pointer; strokes are never split. Stroke points are stored
 /// in canvas/world coordinates; the screen position is `world + (pan_x, pan_y)`.
 pub struct InkDoc {
+    pub grid: Grid = Grid {}
+    pub epoch: u64 = 0u64
     pub strokes: Vec<Stroke> = []
     priv tool: Tool = .Pen
     priv ink: u8 = INK_RED
@@ -395,6 +397,8 @@ pub fn InkDoc.set_size(mut d: InkDoc, size: PenSize) {
 /// Moves the page's strokes, history and viewport pan out into a `PageInk` snapshot, leaving
 /// the document empty; the global brush (tool, color, size) stays on the document.
 pub fn InkDoc.take_page(mut d: InkDoc) -> PageInk {
+    d.grid = Grid {}
+    d.epoch += 1u64
     d.drawing = false
     d.panning = false
     let page = PageInk {
@@ -413,6 +417,7 @@ pub fn InkDoc.take_page(mut d: InkDoc) -> PageInk {
 /// untouched.
 pub fn InkDoc.put_page(mut d: InkDoc, move page: PageInk) {
     d.strokes = page.strokes
+    d.reindex()
     d.undo = page.undo
     d.redo = page.redo
     d.pan_x = page.pan_x
@@ -437,6 +442,8 @@ pub fn InkDoc.clear_group(d: InkDoc, redo: bool) -> u64 {
 }
 
 pub fn InkDoc.clear_view(mut d: InkDoc, reset: bool, group: u64) {
+    d.grid = Grid {}
+    d.epoch += 1u64
     d.drawing = false
     d.panning = false
     if d.strokes.len() > 0u64 || (reset && (d.pan_x != 0.0 || d.pan_y != 0.0)) {
@@ -448,6 +455,7 @@ pub fn InkDoc.clear_view(mut d: InkDoc, reset: bool, group: u64) {
 
 /// Reverts the most recent step (pen stroke, eraser pass or clear) and stops the gesture.
 pub fn InkDoc.undo(mut d: InkDoc) {
+    defer d.reindex()
     d.drawing = false
     d.panning = false
     let entry = pop_history(mut d.undo)
@@ -460,7 +468,8 @@ pub fn InkDoc.undo(mut d: InkDoc) {
                 }
             }
             .Erase { removed } => {
-                // Indices are descending; inserting at the original index restores the order.
+                // Restore low indices first so every later insertion has a valid position.
+                removed.reverse()
                 let at: Vec<u64> = []
                 let ok = for r in move removed {
                     let idx = r.at
@@ -472,6 +481,7 @@ pub fn InkDoc.undo(mut d: InkDoc) {
                     true
                 }
                 if ok {
+                    at.reverse()
                     d.redo.push(.EraseBack { at })
                 }
             }
@@ -488,6 +498,7 @@ pub fn InkDoc.undo(mut d: InkDoc) {
 
 /// Replays the most recently undone step and stops the gesture.
 pub fn InkDoc.redo(mut d: InkDoc) {
+    defer d.reindex()
     d.drawing = false
     d.panning = false
     let entry = pop_history(mut d.redo)
@@ -567,7 +578,9 @@ pub fn InkDoc.pointer_down(mut d: InkDoc, x: f32, y: f32, t: u64, pressure: Opti
             pen_width_base(size)
         }
         let pts: Vec<Ink> = []
-        pts.push(Ink { x: wx, y: wy, w })
+        let point = Ink { x: wx, y: wy, w }
+        d.grid.record(d.strokes.len(), 0u64, point, point)
+        pts.push(point)
         d.strokes.push(Stroke { ink: d.ink(), pts })
     }
 }
@@ -613,6 +626,7 @@ fn InkDoc.extend_pen(mut d: InkDoc, x: f32, y: f32, t: u64, pressure: Option<f32
                 let k = d.strokes[n - 1u64].pts.len()
                 if k > 0u64 {
                     d.strokes[n - 1u64].pts[k - 1u64].w = width_for_pressure(size, next)
+                    d.index_point(n - 1u64, k - 1u64)
                 }
             }
         }
@@ -637,15 +651,49 @@ fn InkDoc.extend_pen(mut d: InkDoc, x: f32, y: f32, t: u64, pressure: Option<f32
     let n = d.strokes.len()
     if n > 0u64 {
         d.strokes[n - 1u64].pts.push(Ink { x, y, w })
+        d.index_point(n - 1u64, d.strokes[n - 1u64].pts.len() - 1u64)
     }
     d.last_x = x
     d.last_y = y
     d.last_t = t
 }
 
+priv fn InkDoc.index_point(mut d: InkDoc, i: u64, j: u64) {
+    let prev = if j > 0u64 { j - 1u64 } else { 0u64 }
+    let a = d.strokes[i].pts[prev]
+    let b = d.strokes[i].pts[j]
+    d.grid.record(i, j, a, b)
+}
+
+priv fn InkDoc.reindex(mut d: InkDoc) {
+    d.epoch += 1u64
+    d.grid = Grid {}
+    for i in 0..d.strokes.len() {
+        for j in 0..d.strokes[i].pts.len() { d.index_point(i, j) }
+    }
+}
+
+priv fn InkDoc.near_ink(d: InkDoc, x: f32, y: f32) -> bool {
+    let row = tile_of(y - ERASER_RADIUS)
+    while row <= tile_of(y + ERASER_RADIUS) {
+        let col = tile_of(x - ERASER_RADIUS)
+        while col <= tile_of(x + ERASER_RADIUS) {
+            if d.grid.find(col, row) is .Some(slot) {
+                for span in d.grid.cells[slot].spans {
+                    if stroke_near(d.strokes[span.stroke], x, y, ERASER_RADIUS) { return true }
+                }
+            }
+            col += 1i32
+        }
+        row += 1i32
+    }
+    false
+}
+
 /// Drops every stroke with a recorded point within `ERASER_RADIUS` of `(x, y)` as one undo
 /// step. Removed entries are stored with descending original indices.
 fn InkDoc.erase_at(mut d: InkDoc, x: f32, y: f32) {
+    if !d.near_ink(x, y) { return }
     let kept: Vec<Stroke> = []
     let removed: Vec<RemovedStroke> = []
     let i: u64 = 0u64
@@ -658,6 +706,7 @@ fn InkDoc.erase_at(mut d: InkDoc, x: f32, y: f32) {
         i += 1u64
     }
     d.strokes = kept
+    d.reindex()
     if removed.len() > 0u64 {
         removed.reverse()
         d.push_undo(.Erase { removed })

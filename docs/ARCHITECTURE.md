@@ -97,7 +97,13 @@ HUD 按钮（鼠标或笔点按转发）───────────┤    
 
 为什么切模式不再重建窗口：`ui` 0.0.22 的 `ignores_mouse` 仍是开窗属性，但它的 shell 只是在开窗时按该标志加 `WS_EX_LAYERED | WS_EX_TRANSPARENT`，并在 `WM_NCHITTEST` 里对 `s->ignores_mouse` 返回 `HTTRANSPARENT`。ScreenInk 始终以交互规格开窗（内部 `s->ignores_mouse = false`），再通过根包 FFI 垫片 `win/overlay_win.c` 对同一个 HWND 增删这两个扩展样式；系统在 `WS_EX_TRANSPARENT` 置位时跳过该窗口的命中测试，回到书写时清掉样式即可。这样既不用等 `ui` 提供运行时接口，也保留了 GPU 资源和句柄；代价是依赖 `ui` 的私有 C 符号 `ui_win_hwnd_for_host`（与压感/快捷键垫片相同）。
 
-## 渲染与分页预算
+## 草稿纸分块渲染
+
+`viewport.blood` 按世界坐标把连续线段范围登记到 256 逻辑像素的稀疏网格，保留笔画顺序，覆盖笔宽和抗锯齿边界。视口只查询相交格。橡皮空扫可通过网格排除，命中后仍遍历文档；删除、页面恢复、撤销和重做会重建索引并递增 epoch，清空直接丢弃索引。屏幕批注也维护索引用于擦除。
+
+`tiles.blood` 在 Draw 阶段通过 `TileWin` 查询 `win/ink_tiles.c`，缓存键包含宿主、分辨率、epoch、格编号和修订号。每块保留已确定曲线的像素及控制点状态，最后一点和端帽画入临时缓冲。曲线用相邻中点连接，急转折保留折点，宽度沿线段插值。上传使用 Blood Win32 的 `blood_ui_image`，每次上传会同步 GPU。图块左上边界变化时重新裁切上传，右下由纸面裁剪。CPU 像素缓存目标 24 MiB，当帧可见块不淘汰；最多 192 个纹理槽，随宿主销毁。上传失败或容量不足时恢复 Canvas。`scripts/build.ps1 -Task pen` 包含增量与整笔像素一致性、裁切及淘汰回归。
+
+## 屏幕批注和回退路径的分页预算
 
 - `ui.canvas` 每个 `Ctx` 最多 256 条线段（`CTX_STROKES`），超出部分被丢弃。
 - `PAGE_SEGMENT_BUDGET = 120`：每段墨迹画两次（先 `ink_outline_color()` 深色描边，再 `ink_color(ink)` 本色，均为圆头端帽，描边宽 `w + 2 * STROKE_OUTLINE_PAD`），所以每页最多 `2 * 120 = 240` 条画布线段，留 16 条余量。单点笔迹算 1 段，画成近零长度圆头线段（圆点），同样描边+本色各一次。
@@ -110,7 +116,7 @@ HUD 按钮（鼠标或笔点按转发）───────────┤    
 ## HUD 与视图（`view.blood`）
 
 - `win/cursor_win.h` 在覆盖层子类窗口处理 `WM_SETCURSOR` 和笔悬空，利用 `PenWin.cursor` 同步工具、手势和纸张边界。原生光标按需生成并缓存，退出书写时释放；悬空更新光标无需重绘画布。系统报告 `CURSOR_SUPPRESSED` 时使用光标大小的透明穿透窗口绘制同一图形，位置不变时跳过移动。
-- `Paper` 持有独立的会话级 `InkDoc` 和视口，按落笔位置锁定手势，纸内使用局部坐标及 `clip_children`。显示时两层平分扣除网格预留后的帧预算。`Alt+X` 切换纸张。四边和四角在落笔时确定拖动方向，对边固定。草稿只同步手选工具，临时橡皮按输入更新。`A` 同时清空当前页和草稿，两个历史栈顶的清空编号相同时联动撤销和重做。
+- `Paper` 持有独立的会话级 `InkDoc` 和视口，按落笔位置锁定手势，纸内使用局部坐标及 `clip_children`。仅在回退时两层平分扣除网格预留后的帧预算。`Alt+X` 切换纸张。四边和四角在落笔时确定拖动方向，对边固定。草稿只同步手选工具，临时橡皮按输入更新。`A` 同时清空当前页和草稿，两个历史栈顶的清空编号相同时联动撤销和重做。
 - `hud-row` 右对齐。`App.panel` 在 Closed、Brush 和 Actions 间切换；画笔、草稿纸和更多入口位置固定，附加按钮向左展开。落笔或切换模式收起，继续处理该次输入。
 - `panel_range` 选择当前显示的槽位区间，`hud_bounds` 叠加入口、间隔、内边距和命中余量；模式与面板变化时同步给笔输入垫片。
 - HUD 槽位建模：`HUD_SLOT_COUNT = 19`（0 画笔、1 橡皮、2 分隔、3–5 细/中/粗、6 分隔、7–12 六色、13 分隔、14 撤销、15 重做、16 清空、17 分隔、18 回穿透），每槽有固定宽度 `hud_slot_width`、稳定声明 key `hud_slot_key`（与 `hud` 里的按钮 key 一一对应）和提示/无障碍文案 `hud_slot_label`（`Pen [B]`、`Eraser [E / Ctrl+Alt+E]`、`Red [1]`、`Undo [Ctrl+Z]`、`Pass-through [Alt+Z]` 等）；`hud_slot_center_x` 镜像胶囊行布局算出槽位中心 x（供 tooltip 对齐），`view_tests.blood` 固定中心与边缘夹紧几何。

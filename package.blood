@@ -21,7 +21,7 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["screenink_pen_*", "screenink_icon_*", "screenink_tray_*", "screenink_page_*", "screenink_shortcut_*", "screenink_overlay_*", "screenink_timing_*"]
         windows: Link {
-            c_sources: ["win/pen_win.c", "win/icon_win.c", "win/tray_win.c", "win/page_win.c", "win/shortcut_win.c", "win/overlay_win.c", "win/timing_win.c"]
+            c_sources: ["win/pen_win.c", "win/icon_win.c", "win/tray_win.c", "win/page_win.c", "win/shortcut_win.c", "win/overlay_win.c", "win/timing_win.c", "win/ink_tiles.c"]
             c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-D_WIN32_WINNT=0x0A00"]
             libs: ["user32", "shell32", "gdi32", "advapi32"]
         }

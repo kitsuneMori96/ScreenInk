@@ -1,0 +1,47 @@
+namespace screenink
+
+test "undo restores overlapping erased strokes in original layer order" {
+    let d = InkDoc.new()
+    for i in 0..3u64 {
+        d.select_color(i.to_u8())
+        d.pointer_down(50.0, 50.0, i, .None)
+        d.pointer_up()
+    }
+    d.set_tool(.Eraser)
+    d.pointer_down(50.0, 50.0, 5u64, .None)
+    assert d.stroke_count() == 0u64
+    d.undo()
+    assert d.stroke_count() == 3u64
+    assert d.strokes[2].ink == 2u8
+    d.redo()
+    assert d.stroke_count() == 0u64
+}
+
+test "one hundred screens of history cost no ink on a blank viewport" {
+    let d = InkDoc.new()
+    for i in 0..100u64 {
+        d.pointer_down(20.0, 40.0, i, .None)
+        d.pointer_move(100.0, 40.0, i, .None)
+        d.pointer_up()
+        d.glide(0.0, -800.0)
+    }
+    assert d.visible_tiles(640.0, 480.0).len() == 0u64
+    d.glide(0.0, 80000.0)
+    assert d.visible_tiles(640.0, 480.0).len() == 1u64
+}
+
+test "a long stroke crossing a negative viewport survives history edits" {
+    let d = InkDoc.new()
+    d.pointer_down(-900.0, 32.0, 0u64, .None)
+    d.pointer_move(900.0, 32.0, 1u64, .None)
+    d.pointer_up()
+    d.glide(256.0, 0.0)
+    assert d.visible_tiles(256.0, 200.0).len() == 1u64
+    d.undo()
+    assert d.visible_tiles(256.0, 200.0).len() == 0u64
+    d.redo()
+    assert d.visible_tiles(256.0, 200.0).len() == 1u64
+    d.clear()
+    d.undo()
+    assert d.visible_tiles(256.0, 200.0).len() == 1u64
+}

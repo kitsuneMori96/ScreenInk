@@ -287,7 +287,12 @@ if ($Task -eq 'pen') {
         if ($LASTEXITCODE) { throw "pen compile failed: $LASTEXITCODE" }
         & .\ScreenInk-pen-test.exe
         if ($LASTEXITCODE) { throw "pen regression failed: $LASTEXITCODE" }
+        & $clangExe -std=c11 -DNOMINMAX (Join-Path $repoRoot 'tests/ink_tiles.c') -o ScreenInk-tile-test.exe -luser32
+        if ($LASTEXITCODE) { throw "tile compile failed: $LASTEXITCODE" }
+        & .\ScreenInk-tile-test.exe
+        if ($LASTEXITCODE) { throw "tile regression failed: $LASTEXITCODE" }
     } finally {
+        Remove-Item -LiteralPath '.\ScreenInk-tile-test.exe' -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath '.\ScreenInk-pen-test.exe' -ErrorAction SilentlyContinue
         Pop-Location
         $tmp.Delete()

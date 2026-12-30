@@ -1,5 +1,18 @@
 namespace screenink
 
+test "glide displacement is independent of frame spacing" {
+    let a = App.new()
+    a.handle(.ToggleMode)
+    a.handle(.Down { x: 40.0, y: 40.0, t: 0u64, pressure: .None, pen: pan_pen() })
+    a.handle(.Move { x: 60.0, y: 40.0, t: 16000000u64, pressure: .None, pen: pan_pen() })
+    a.handle(.PenLift { t: 18000000u64 })
+    let b = App.new()
+    b.motion = a.motion
+    for i in 1..5u64 { b.handle(.Glide { t: 18000000u64 + i * 16000000u64 }) }
+    a.handle(.Glide { t: 82000000u64 })
+    assert approx_app(a.doc.pan_x() - 20.0, b.doc.pan_x())
+}
+
 test "escape queued after leaving drawing cannot reopen the overlay" {
     let a = App.new()
     a.handle(.TogglePaper)

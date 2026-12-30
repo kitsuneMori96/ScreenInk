@@ -1,0 +1,62 @@
+namespace screenink
+
+extern service TileWin {
+    fn frame(host: u64, size: f32) -> f32 = "screenink_overlay_frame"
+    fn tile(epoch: u64, cell: u64, revision: u64, left: u32, top: u32) -> i32 = "screenink_overlay_tile"
+    fn start(rgb: u32, x: f32, y: f32, w: f32) = "screenink_overlay_start_ink"
+    fn next(x: f32, y: f32, w: f32) = "screenink_overlay_next_ink"
+    fn finish() = "screenink_overlay_end_ink"
+    fn resume() -> u64 = "screenink_overlay_resume"
+    fn prefix() -> u64 = "screenink_overlay_prefix"
+    fn snapshot(points: u64) = "screenink_overlay_snapshot"
+    fn upload() -> u32 = "screenink_overlay_upload"
+}
+
+@derive(Copy)
+pub struct PaperImage {
+    pub x: f32
+    pub y: f32
+    pub id: u32
+    pub w: f32
+    pub h: f32
+}
+
+pub fn paper_images(host: u64, p: Paper) -> Option<Vec<PaperImage>> needs { TileWin } {
+    let images: Vec<PaperImage> = []
+    if !p.visible || p.doc.stroke_count() == 0u64 { return .Some(images) }
+    if host == 0u64 { return .None }
+    let scale = TileWin.frame(host, INK_TILE)
+    for tile in p.doc.visible_tiles(p.w, p.h) {
+        let x = tile.x.to_f32() * INK_TILE
+        let y = tile.y.to_f32() * INK_TILE
+        let dx = std.f32.floor((x + p.doc.pan_x()) * scale + 0.5)
+        let dy = std.f32.floor((y + p.doc.pan_y()) * scale + 0.5)
+        let left = std.f32.max(0.0, -dx)
+        let top = std.f32.max(0.0, -dy)
+        if left >= INK_TILE * scale || top >= INK_TILE * scale { continue }
+        let hit = TileWin.tile(p.doc.epoch, tile.slot, p.doc.grid.cells[tile.slot].revision, left.to_u32(), top.to_u32())
+        if hit == -1i32 { return .None }
+        if hit == 0i32 {
+            let n = p.doc.grid.cells[tile.slot].spans.len()
+            for k in TileWin.resume()..n {
+                let span = p.doc.grid.cells[tile.slot].spans[k]
+                let i = span.stroke
+                let first = span.first + TileWin.prefix()
+                for j in first..(span.last + 1u64) {
+                    if k + 1u64 == n && j == span.last { TileWin.snapshot(j - span.first) }
+                    let b = p.doc.strokes[i].pts[j]
+                    if j == span.first {
+                        TileWin.start(ink_rgb(p.doc.strokes[i].ink), b.x - x, b.y - y, b.w)
+                    } else {
+                        TileWin.next(b.x - x, b.y - y, b.w)
+                    }
+                }
+                TileWin.finish()
+            }
+        }
+        let id = if hit > 0i32 { hit.to_u32() } else { TileWin.upload() }
+        if id == 0u32 { return .None }
+        images.push(PaperImage { x: (dx + left) / scale, y: (dy + top) / scale, w: INK_TILE - left / scale, h: INK_TILE - top / scale, id })
+    }
+    .Some(images)
+}

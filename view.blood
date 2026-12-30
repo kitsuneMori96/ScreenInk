@@ -160,7 +160,7 @@ priv fn grid_start(pan: f32) -> f32 {
     if offset < 0.0 { offset + PAPER_GRID } else { offset }
 }
 
-priv fn paper_view(mut v: ui.View<Msg>, p: Paper) {
+priv fn paper_view(mut v: ui.View<Msg>, p: Paper, tiles: Option<Vec<PaperImage>>) {
     let pos = v.style(ui.Style { pad: ui.Insets { left: p.x, top: p.y, right: 0.0, bottom: 0.0 } })
     let sheet = v.style(ui.Style { bg: .Some(paper_bg()), clip_children: true })
     v.col("paper-pos", ui.Box { w: .Fixed(p.x + p.w), h: .Fixed(p.y + p.h), style: pos }, |mut v| {
@@ -186,6 +186,16 @@ priv fn paper_view(mut v: ui.View<Msg>, p: Paper) {
                 }
                 hud_line(mut c, p.w * 0.5 - 12.0, p.h - 4.0, p.w * 0.5 + 12.0, p.h - 4.0, 2.0, hud_icon_muted())
             })
+            if tiles is .Some(images) {
+                for i in 0..images.len() {
+                    let image = images[i]
+                    let position = v.style(ui.Style { pad: ui.Insets { left: image.x, top: image.y, right: 0.0, bottom: 0.0 } })
+                    v.stack_at("paper-tile", i, ui.Box { w: .Fixed(p.w), h: .Fixed(p.h), style: position }, |mut v| {
+                        v.image("ink", ui.Size { w: image.w, h: image.h }, ui.ImageId { raw: image.id })
+                    })
+                }
+                return
+            }
             let pages = p.doc.plan_budget(PAPER_INK_BUDGET)
             for i in 0..pages.len() {
                 let page = pages[i]
@@ -201,11 +211,11 @@ priv fn paper_view(mut v: ui.View<Msg>, p: Paper) {
 
 /// Top-level view: full-screen ink canvas, in-window shortcuts, and the top-right HUD capsule
 /// while drawing.
-pub fn draw(app: App, screen: ui.app.Size, mut v: ui.View<Msg>) {
+pub fn draw(app: App, screen: ui.app.Size, tiles: Option<Vec<PaperImage>>, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { w: .Fixed(screen.w), h: .Fixed(screen.h) }, |mut v| {
         // One stacked full-screen canvas per `InkPage`: a canvas holds at most 256 segments, so
         // the planner also accounts for the shared D3D12 frame limit.
-        let pages = if app.paper.visible { app.doc.plan_budget(PAPER_INK_BUDGET) } else { app.doc.plan_pages() }
+        let pages = if app.paper.visible && tiles is .None { app.doc.plan_budget(PAPER_INK_BUDGET) } else if app.paper.visible { app.doc.plan_budget(PAPER_INK_BUDGET * 2u64) } else { app.doc.plan_pages() }
         for i in 0..pages.len() {
             let page = pages[i]
             v.stack_at("ink-page", i, ui.Box { w: .Fixed(screen.w), h: .Fixed(screen.h) }, |mut v| {
@@ -214,7 +224,7 @@ pub fn draw(app: App, screen: ui.app.Size, mut v: ui.View<Msg>) {
                 })
             })
         }
-        if app.paper.visible { paper_view(mut v, app.paper) }
+        if app.paper.visible { paper_view(mut v, app.paper, tiles) }
         // `on_input` attaches to the node just closed. Keep that node independent of the page
         // count so adding a page (including the first stroke) never invalidates the active grip.
         v.stack("ink-input", ui.Box { w: .Fixed(screen.w), h: .Fixed(screen.h) }, |_| {})
