@@ -28,6 +28,7 @@ static HWND paper_hwnd;
 static UINT paper_id;
 static UINT paper_vk;
 static BOOL paper_registered;
+static BOOL paper_drawing;
 
 static BOOL onecommander_foreground(void) {
     DWORD pid = 0;
@@ -44,8 +45,12 @@ static BOOL onecommander_foreground(void) {
     return CompareStringOrdinal(name ? name + 1 : path, -1, L"OneCommander.exe", -1, TRUE) == CSTR_EQUAL;
 }
 
+static BOOL paper_allowed(void) {
+    return paper_drawing || !onecommander_foreground();
+}
+
 static void sync_paper_hotkey(void) {
-    if (onecommander_foreground()) {
+    if (!paper_allowed()) {
         if (paper_registered && UnregisterHotKey(paper_hwnd, paper_id)) {
             paper_registered = FALSE;
         }
@@ -65,6 +70,7 @@ void screenink_overlay_stop_paper_hotkey(void) {
     paper_hook = NULL;
     if (paper_registered) UnregisterHotKey(paper_hwnd, paper_id);
     paper_registered = FALSE;
+    paper_drawing = FALSE;
     paper_hwnd = NULL;
 }
 
@@ -82,8 +88,13 @@ int32_t screenink_overlay_start_paper_hotkey(uint64_t host, uint32_t id, uint32_
 }
 
 int32_t screenink_overlay_paper_allowed(void) {
-    // A WM_HOTKEY queued just before a focus change must not toggle the paper in OneCommander.
-    return !onecommander_foreground();
+    // Recheck queued WM_HOTKEY messages against the current ownership rule.
+    return paper_allowed();
+}
+
+void screenink_overlay_paper_mode(int32_t drawing) {
+    paper_drawing = drawing != 0;
+    if (paper_hook) sync_paper_hotkey();
 }
 
 static HANDLE instance;

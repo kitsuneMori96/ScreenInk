@@ -15,6 +15,7 @@ extern service OverlayWin {
     fn start_paper_hotkey(host: u64, id: u32, vk: u32) -> i32 = "screenink_overlay_start_paper_hotkey"
     fn stop_paper_hotkey() = "screenink_overlay_stop_paper_hotkey"
     fn paper_allowed() -> i32 = "screenink_overlay_paper_allowed"
+    fn paper_mode(drawing: i32) = "screenink_overlay_paper_mode"
 }
 
 pub fn overlay_size(width: f32, height: f32, dpi: f32) -> ui.app.Size {

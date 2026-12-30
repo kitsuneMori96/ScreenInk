@@ -132,6 +132,7 @@ pub fn main() -> u8 {
                     return 2u8
                 }
                 timing.applied_at(ui.WindowHost.now_ns())
+                OverlayWin.paper_mode(if app.interactive { 1i32 } else { 0i32 })
                 if app.interactive {
                     sc_mask = register_drawing_shortcuts(h, SHORTCUT_MASK_NONE)
                 }
