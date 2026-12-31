@@ -198,9 +198,12 @@ int32_t screenink_overlay_set_click_through(uint64_t host, int32_t enabled) {
     SetLastError(0);
     LONG_PTR prev = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
     if (prev == 0 && GetLastError() != 0) return 0;
-    // Apply the cached extended style immediately without moving, resizing or activating.
-    if (!SetWindowPos(hwnd, NULL, 0, 0, 0, 0,
-                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+    // Rewriting GWL_EXSTYLE can leave WS_EX_TOPMOST set while dropping the HWND out of the
+    // topmost z-order band, so normal application windows end up covering the overlay. Re-apply
+    // HWND_TOPMOST explicitly (instead of SWP_NOZORDER) and flush the cached style without
+    // moving, resizing or activating.
+    if (!SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
                       SWP_NOOWNERZORDER | SWP_FRAMECHANGED)) {
         return 0;
     }
